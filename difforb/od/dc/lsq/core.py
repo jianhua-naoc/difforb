@@ -65,7 +65,7 @@ class LSQTermination(IntEnum):
 
 
 class PriorCovarianceResult(NamedTuple):
-    """Unscaled covariance matrix and rank diagnostics."""
+    """Physical-parameter covariance and scaled-design rank diagnostics."""
 
     cov_mat: Float[Array, "N_param N_param"]
     rank: Int[Array, ""]
@@ -273,6 +273,19 @@ def _jacobian_column_scale(
     )
 
 
+def scale_design_matrix(
+        design: Float[Array, "N_flat_obs N_param"],
+) -> tuple[Float[Array, "N_flat_obs N_param"], Float[Array, "N_param"]]:
+    """Scale a weighted Jacobian and return its parameter conversion factors."""
+    column_scale = _jacobian_column_scale(design)
+    diagonal = jnp.sum(design * design, axis=0) * column_scale * column_scale
+    floor = jnp.max(diagonal) * jnp.finfo(design.dtype).eps
+    safe_diagonal = jnp.maximum(diagonal, floor)
+    safe_diagonal = jnp.where(safe_diagonal > 0.0, safe_diagonal, 1.0)
+    scale = column_scale / jnp.sqrt(safe_diagonal)
+    return design * scale, scale
+
+
 @jax.jit
 def compute_jacobian_column_scale(
         jacobian: Float[Array, "N_flat_obs N_param"],
@@ -328,8 +341,13 @@ def compute_prior_covariance(
         radar_weights: Float[Array, "N_radar"],
         inlier_mask: Bool[Array, "N_flat_obs"],
 ) -> PriorCovarianceResult:
-    """Calculate the unscaled covariance matrix and rank diagnostics."""
+    """Calculate physical-parameter covariance using a scaled-design SVD.
+
+    Rank and condition refer to the scaled weighted Jacobian. The covariance
+    is returned in physical parameter units before posterior variance scaling.
+    """
     design = whiten_design_matrix(jacobian, optical_weights, radar_weights, inlier_mask)
+    design, scale = scale_design_matrix(design)
     _, singular_values, vt = jnp.linalg.svd(design, full_matrices=False)
     zero = jnp.asarray(0.0, design.dtype)
     inf = jnp.asarray(jnp.inf, design.dtype)
@@ -342,7 +360,8 @@ def compute_prior_covariance(
     rank = jnp.sum(valid_singular)
     safe_singular = jnp.where(valid_singular, singular_values, 1.0)
     inverse_square = jnp.where(valid_singular, 1.0 / (safe_singular * safe_singular), 0.0)
-    covariance = (vt.T * inverse_square) @ vt
+    physical_vt = vt * scale
+    covariance = (physical_vt.T * inverse_square) @ physical_vt
     min_valid = jnp.min(jnp.concatenate([jnp.where(valid_singular, singular_values, inf), inf[None]]))
     full_rank = rank == jacobian.shape[1]
     condition = jnp.where(full_rank & (rank > 0), max_singular / min_valid, inf)
@@ -380,20 +399,14 @@ def prepare_linearization(
     """Build the weighted and scaled model at one accepted point."""
     whitened = whiten_residuals(residuals, optical_weights, radar_weights, mask)
     physical_design = whiten_design_matrix(jacobian, optical_weights, radar_weights, mask)
-    column_scale = _jacobian_column_scale(physical_design)
-    diagonal = jnp.sum(physical_design * physical_design, axis=0) * column_scale * column_scale
-    floor = jnp.max(diagonal) * jnp.finfo(params.dtype).eps
-    safe_diagonal = jnp.maximum(diagonal, floor)
-    safe_diagonal = jnp.where(safe_diagonal > 0.0, safe_diagonal, 1.0)
-    step_scale = column_scale / jnp.sqrt(safe_diagonal)
-    design = physical_design * step_scale
+    design, step_scale = scale_design_matrix(physical_design)
     rms = jnp.sqrt(jnp.sum(whitened * whitened) / jnp.sum(mask))
     finite = (
-        jnp.all(jnp.isfinite(params))
-        & jnp.all(jnp.isfinite(design))
-        & jnp.all(jnp.isfinite(whitened))
-        & jnp.all(jnp.isfinite(step_scale))
-        & jnp.isfinite(rms)
+            jnp.all(jnp.isfinite(params))
+            & jnp.all(jnp.isfinite(design))
+            & jnp.all(jnp.isfinite(whitened))
+            & jnp.all(jnp.isfinite(step_scale))
+            & jnp.isfinite(rms)
     )
     correction_norm = jax.lax.cond(
         finite,
@@ -436,8 +449,8 @@ def solve_damped_step(
     )
     scaled_delta = -solution.value
     linear_ok = (
-        (solution.result == lx.RESULTS.successful)
-        & jnp.all(jnp.isfinite(scaled_delta))
+            (solution.result == lx.RESULTS.successful)
+            & jnp.all(jnp.isfinite(scaled_delta))
     )
     return scaled_delta, linear_ok
 
@@ -520,8 +533,8 @@ def update_lm_state(
     code = jnp.where(rms_stop, rms_code, code)
     correction_converged = state.model.correction_norm < CORRECTION_TOL
     correction_converged |= (
-        (steps >= max_iter)
-        & (next_model.correction_norm < CORRECTION_TOL)
+            (steps >= max_iter)
+            & (next_model.correction_norm < CORRECTION_TOL)
     )
     code = jnp.where(
         accepted & correction_converged,
@@ -678,12 +691,12 @@ def solve_lsq_python(
 def valid_chi2(result: LeastSquaresResult) -> Bool[Array, ""]:
     """Return whether a fit can support covariance-based rejection."""
     return (
-        result.cov_valid
-        & jnp.isfinite(result.normalized_residual_rms)
-        & jnp.all(jnp.isfinite(result.residuals))
-        & jnp.all(jnp.isfinite(result.jacobian))
-        & jnp.all(jnp.isfinite(result.cov_mat_prior))
-        & jnp.isfinite(result.cov_condition)
+            result.cov_valid
+            & jnp.isfinite(result.normalized_residual_rms)
+            & jnp.all(jnp.isfinite(result.residuals))
+            & jnp.all(jnp.isfinite(result.jacobian))
+            & jnp.all(jnp.isfinite(result.cov_mat_prior))
+            & jnp.isfinite(result.cov_condition)
     )
 
 
@@ -744,10 +757,10 @@ def continue_robust(
 ) -> Bool[Array, ""]:
     """Return whether another rejection pass is required."""
     return (
-        policy.enable_auto_rejection
-        & state.valid
-        & ~state.done
-        & (state.iterations < policy.max_iters)
+            policy.enable_auto_rejection
+            & state.valid
+            & ~state.done
+            & (state.iterations < policy.max_iters)
     )
 
 

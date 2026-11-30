@@ -37,7 +37,6 @@ Selected numerical diagnostics recorded for the short `2025 BC10` example; itera
 NORMALIZED_RESIDUAL_RMS 0.426434
 COV_VALID True
 COV_RANK 6
-COV_CONDITION 7.092e+03
 COV_PRIOR_SHAPE (6, 6)
 FLAT_JAC_SHAPE (160, 6)
 FLAT_WEIGHTS_SHAPE (160,)
@@ -51,9 +50,9 @@ The fields mean:
 - `lsq_iterations`: total number of inner least-squares iterations.
 - `outlier_iterations`: number of outer outlier-rejection iterations.
 - `cov_valid`: whether the covariance matrix passed the solver checks.
-- `cov_rank`: numerical rank of the covariance matrix.
-- `cov_condition`: condition number of the covariance matrix. A very large value means the covariance is poorly conditioned.
-- `cov_mat_prior`: covariance matrix before applying the post-fit residual scale.
+- `cov_rank`: numerical rank of the column-scaled weighted Jacobian.
+- `cov_condition`: condition number of the column-scaled weighted Jacobian. A very large value indicates strong parameter dependence after scaling.
+- `cov_mat_prior`: covariance matrix in physical parameter units before applying the post-fit residual scale.
 - `flat_jacobian`: final Jacobian matrix for the flattened residual vector.
 - `flat_weights`: final weights for the flattened residual vector.
 

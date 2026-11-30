@@ -115,6 +115,9 @@ class LSQDiagnostics(NamedTuple):
     at the returned estimate. ``optical_weight_matrices`` and
     ``radar_weights`` are the canonical weights used by the solver;
     ``flat_weights`` is only a marginal display view.
+    ``cov_rank`` and ``cov_condition`` describe the scaled weighted Jacobian;
+    ``cov_mat_prior`` is expressed in physical parameter units before posterior
+    variance scaling.
     """
     flat_jacobian: Float[Array, "N_flat N_param"]
     flat_weights: Float[Array, "N_flat"]
