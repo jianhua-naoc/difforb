@@ -16,6 +16,7 @@ from difforb.body.ephbody import EphemerisBody
 from difforb.core.batch import BatchableObject
 from difforb.core.device import put_arrays
 from difforb.core.element import KepElement
+from difforb.core.precision import PrecisionOps
 from difforb.core.state.frame import BCRS, Frame
 from difforb.core.state.origins import Origin
 from difforb.core.state.state import State
@@ -151,7 +152,7 @@ class SmallBody(BatchableObject):
         grid : bool, default=False
             If ``True``, use the Cartesian product of the body batch and the time batch. If ``False``, use point-wise broadcasting.
         device : jax.Device or None, optional
-            Device on which to place the propagation inputs. If omitted, preserve their existing placement. Floating-point precision remains unchanged; propagation uses the existing ``float64`` numerical model.
+            Device on which to place the propagation inputs. If omitted, preserve their existing placement. Floating-point precision remains unchanged; propagation uses the integrator's configured precision (``"f64"`` or ``"d64"``).
 
         Returns
         -------
@@ -197,8 +198,10 @@ class SmallBody(BatchableObject):
         # -------------------------------------------------------------------------
         # Step 2: Interpolate the trajectory and check the time range
         # -------------------------------------------------------------------------
+        ops = PrecisionOps.for_values(tdb_jd1, tdb_jd2)
         is_covered = self.trajectory.is_covered(tdb_jd1, tdb_jd2, grid)
         final_pos, final_vel = self.trajectory(tdb_jd1, tdb_jd2, grid)
+        final_pos, final_vel = ops.ensure(final_pos), ops.ensure(final_vel)
         final_pos = eqx.error_if(
             final_pos,
             jnp.logical_not(is_covered),
