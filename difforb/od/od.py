@@ -12,7 +12,7 @@ from difforb.astrometry.weight import WeightPolicy
 from difforb.body.smallbody import Orbit, SmallBody
 from difforb.core.time.timescale import Time
 from difforb.dynamics.force_model import ForceModel
-from difforb.integrator.integrator import NumericalIntegrator
+from difforb.integrator import NumericalIntegrator
 from difforb.od.dc.solver import DCSolver
 from difforb.od.iod.solver import IODSolver
 from difforb.od.outlier.policy import InteractiveOutlierPolicy

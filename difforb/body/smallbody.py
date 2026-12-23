@@ -1,6 +1,6 @@
 """Small-body orbit container and propagation interface.
 
-This module defines :class:`SmallBody`, which stores the initial orbit of a small body in canonical ``BCRS`` form with :class:`difforb.core.state.state.State`, an optional photometric model, and an optional propagated trajectory. It bridges orbital elements and frame-aware Cartesian states with the numerical propagation stack in :mod:`difforb.dynamics.force_model` and :mod:`difforb.integrator.integrator`.
+This module defines :class:`SmallBody`, which stores the initial orbit of a small body in canonical ``BCRS`` form with :class:`difforb.core.state.state.State`, an optional photometric model, and an optional propagated trajectory. It bridges orbital elements and frame-aware Cartesian states with the numerical propagation stack in :mod:`difforb.dynamics.force_model` and :mod:`difforb.integrator`.
 """
 
 from typing import Union, Optional
@@ -22,7 +22,7 @@ from difforb.core.state.state import State
 from difforb.core.time.timescale import TDBView
 from difforb.core.validate import validate_timeview
 from difforb.dynamics.force_model import ForceModel
-from difforb.integrator.integrator import NumericalIntegrator, BiDirectionalInterpolator
+from difforb.integrator import NumericalIntegrator, BiDirectionalInterpolator
 from difforb.report.text import build_repr, format_float_array, format_shape
 
 Orbit = Union[KepElement, State]

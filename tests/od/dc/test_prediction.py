@@ -22,7 +22,7 @@ from difforb.body.smallbody import SmallBody
 from difforb.core.element import KepElement
 from difforb.core.time.timescale import Time
 from difforb.dynamics.dynamic_system import DynamicSystem
-from difforb.integrator.integrator import NumericalIntegrator
+from difforb.integrator import GaussRadauIntegrator
 from difforb.od.dc.prediction import AstrometryMeasurementModel
 from difforb.utils import car2sph
 from tests.assertions import assert_allclose, assert_array_equal
@@ -145,7 +145,7 @@ def mixed_prediction_case(default_ephemeris, *, optical_bias=None, note_codes=No
     sun = EphemerisBody("sun", eph=default_ephemeris)
     earth = EphemerisBody("earth", eph=default_ephemeris)
     force_model = DynamicSystem.from_extended_system(default_ephemeris).build_force_model()
-    integrator = NumericalIntegrator(method="IAS15", tol=1.0e-12, max_steps=4096)
+    integrator = GaussRadauIntegrator(tol=1.0e-12, max_steps=4096)
     state = build_target_state(default_ephemeris)
     optical_t = Time.from_tdb_jd(EPOCH_TDB_JD + OPTICAL_OFFSETS, jnp.zeros_like(OPTICAL_OFFSETS))
     radar_t = Time.from_tdb_jd(EPOCH_TDB_JD + RADAR_OFFSETS, jnp.zeros_like(RADAR_OFFSETS))

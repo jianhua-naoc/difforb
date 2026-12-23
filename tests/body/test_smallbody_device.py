@@ -20,7 +20,7 @@ from difforb.dynamics.force_model import (
     EarthJ2Perturbation, Force, ForceModel, NewtonianGravity, PPNGravity,
     RTNDistanceLawNonGravEffect, SolarJ2Perturbation,
 )
-from difforb.integrator import NumericalIntegrator
+from difforb.integrator import GaussRadauIntegrator, RungeKuttaIntegrator
 from difforb.spk.spk import Ephemeris
 
 
@@ -70,10 +70,16 @@ def inputs():
     return place((body, force, start, end, query), jax.devices("cpu")[0])
 
 
-@pytest.mark.parametrize("method", ["IAS15", "DOPRI5", "DOPRI8"])
-def test_placement_and_forward_differentiation(inputs, device, method):
+@pytest.mark.parametrize(
+    "integrator",
+    [
+        GaussRadauIntegrator(tol=1e-11, initial_step=0.1, max_steps=64),
+        RungeKuttaIntegrator(method="DOPRI5", tol=1e-11, initial_step=0.1, max_steps=64),
+        RungeKuttaIntegrator(method="DOPRI8", tol=1e-11, initial_step=0.1, max_steps=64),
+    ],
+)
+def test_placement_and_forward_differentiation(inputs, device, integrator):
     body, force, start, end, query = inputs
-    integrator = NumericalIntegrator(method=method, tol=1e-11, initial_step=0.1, max_steps=64)
     result = body.propagate(start, end, force, integrator, device=device)
     assert_device(result, device)
     assert_device(body, jax.devices("cpu")[0])
@@ -125,7 +131,7 @@ def test_batch_and_repropagation(inputs, device, grid):
                                vel=jnp.stack((body.orbit0.vel, body.orbit0.vel * 2)), frame=BCRS))
         force = ForceModel([ConstantAcceleration(jnp.array([[0.001, 0., 0.], [0., 0.002, 0.]]))])
         query = Time.from_tdb_jd(jnp.full(2, 2460741.5), jnp.array([-0.5, 0.5])).tdb()
-    integrator = NumericalIntegrator(tol=1e-11, initial_step=0.1, max_steps=64)
+    integrator = GaussRadauIntegrator(tol=1e-11, initial_step=0.1, max_steps=64)
     original = body.propagate(start, end, force, integrator)
     result = original.propagate(query, end, force, integrator, grid=grid, device=device)
     assert_device(result, device)
@@ -159,7 +165,7 @@ def test_spk_forces_and_parameter_derivatives(inputs, device, gravity_type):
     assert_device(model, jax.devices("cpu")[0])
     params = jnp.concatenate((body.orbit0.array, model.get_all_estimated_params() / 1e-10))
     params = jax.device_put(params, jax.devices("cpu")[0])
-    integrator = NumericalIntegrator(tol=1e-12, initial_step=0.05, max_steps=128)
+    integrator = GaussRadauIntegrator(tol=1e-12, initial_step=0.05, max_steps=128)
 
     def forward(params, selected_device):
         target = eqx.tree_at(lambda b: (b.orbit0.pos, b.orbit0.vel), body, (params[:3], params[3:6]))
@@ -190,4 +196,4 @@ def test_spk_forces_and_parameter_derivatives(inputs, device, gravity_type):
 def test_invalid_device(inputs):
     body, force, start, end, _ = inputs
     with pytest.raises(TypeError, match="jax.Device"):
-        body.propagate(start, end, force, NumericalIntegrator(), device="cpu")
+        body.propagate(start, end, force, GaussRadauIntegrator(), device="cpu")

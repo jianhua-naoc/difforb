@@ -38,7 +38,7 @@ from difforb.astrometry import (
 )
 from difforb.spk import set_default_ephemeris
 from difforb.body import EphemerisBody
-from difforb.integrator import NumericalIntegrator
+from difforb.integrator import RungeKuttaIntegrator
 from difforb.od import Chi2OutlierRejecter, InteractiveOutlierPolicy
 
 observation_file = "/path/to/2025_BC10-online.psv"
@@ -59,7 +59,7 @@ earth = EphemerisBody("earth")
 system = DynamicSystem()
 system.add_body(sun)
 force_model = system.build_force_model()
-integrator = NumericalIntegrator(method="DOPRI8", tol=1e-8, max_steps=512)
+integrator = RungeKuttaIntegrator(method="DOPRI8", tol=1e-8, max_steps=512)
 weight_policy = VFCC17WeightPolicy()
 debias_policy = EgglDebiasPolicy()
 outlier_policy = InteractiveOutlierPolicy(

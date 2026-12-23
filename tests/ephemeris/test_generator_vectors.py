@@ -12,7 +12,7 @@ from difforb.core.time.timescale import Time
 from difforb.dynamics.dynamic_system import DynamicSystem
 from difforb.ephemeris.core import VectorTable
 from difforb.ephemeris.generator import EphemerisGenerator
-from difforb.integrator.integrator import NumericalIntegrator
+from difforb.integrator import GaussRadauIntegrator
 from tests.ephemeris.generator_reference import (
     EPOCH_TDB_JD,
     HORIZONS_GENERATOR_VECTOR_CASES,
@@ -46,7 +46,7 @@ def test_vector_table_against_horizons(
 ):
     sun = EphemerisBody("sun", eph=default_ephemeris)
     force_model = DynamicSystem.from_extended_system(default_ephemeris).build_force_model()
-    integrator = NumericalIntegrator(method="IAS15", tol=1.0e-12, initial_step=0.05, max_steps=4096)
+    integrator = GaussRadauIntegrator(tol=1.0e-12, initial_step=0.05, max_steps=4096)
     tdb0 = Time.from_tdb_jd(EPOCH_TDB_JD, 0.0).tdb()
     initial = KepElement.from_classical(tdb0, *initial_elements)
 

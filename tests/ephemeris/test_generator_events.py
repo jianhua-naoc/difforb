@@ -15,7 +15,7 @@ from difforb.core.time.timescale import Time
 from difforb.dynamics.dynamic_system import DynamicSystem
 from difforb.ephemeris import core as ephemeris_core
 from difforb.ephemeris.generator import EphemerisGenerator
-from difforb.integrator.integrator import NumericalIntegrator
+from difforb.integrator import GaussRadauIntegrator
 from tests.ephemeris.generator_reference import (
     HORIZONS_GENERATOR_APSIDES_CASES,
     HORIZONS_GENERATOR_CLOSE_APPROACH_CASES,
@@ -53,7 +53,7 @@ def test_apsides_against_horizons_vectors(
 ):
     sun = EphemerisBody("sun", eph=default_ephemeris)
     force_model = DynamicSystem.from_extended_system(default_ephemeris).build_force_model()
-    integrator = NumericalIntegrator(method="IAS15", tol=1.0e-12, initial_step=0.05, max_steps=4096)
+    integrator = GaussRadauIntegrator(tol=1.0e-12, initial_step=0.05, max_steps=4096)
     tdb0 = Time.from_tdb_jd(initial_tdb_jd, 0.0).tdb()
     initial = KepElement.from_classical(tdb0, *initial_elements)
 
@@ -133,7 +133,7 @@ def test_close_approaches_against_horizons(
     sun = EphemerisBody("sun", eph=default_ephemeris)
     center = EphemerisBody(center_name, eph=default_ephemeris)
     force_model = DynamicSystem.from_extended_system(default_ephemeris).build_force_model()
-    integrator = NumericalIntegrator(method="IAS15", tol=1.0e-12, initial_step=0.05, max_steps=4096)
+    integrator = GaussRadauIntegrator(tol=1.0e-12, initial_step=0.05, max_steps=4096)
     tdb0 = Time.from_tdb_jd(initial_tdb_jd, 0.0).tdb()
     initial = KepElement.from_classical(tdb0, *initial_elements)
 

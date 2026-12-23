@@ -66,18 +66,17 @@ T_END 2025-04-06 06:39:50.960
 
 ## Build The Model
 
-Use the extended dynamical system. It uses the planetary background and the supported asteroid perturbers. Use `IAS15`
-for the integration.
+Use the extended dynamical system. It uses the planetary background and the supported asteroid perturbers. Use `GaussRadauIntegrator`
+(default 15th order) for the integration.
 
 ```python
 from difforb.body import EphemerisBody
 from difforb.dynamics import DynamicSystem
-from difforb.integrator import NumericalIntegrator
+from difforb.integrator import GaussRadauIntegrator
 from difforb.od import DCSolver, IODSolver, ODSolver
 
 force_model = DynamicSystem.from_extended_system(ephemeris).build_force_model()
-integrator = NumericalIntegrator(
-    method="IAS15",
+integrator = GaussRadauIntegrator(
     tol=1e-12,
     max_steps=4096,
     initial_step=1e-6,

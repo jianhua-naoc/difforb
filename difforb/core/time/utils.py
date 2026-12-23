@@ -12,6 +12,7 @@ from jax.typing import ArrayLike
 from jaxtyping import Float
 
 from difforb.core.batch import safe_dispatch
+from difforb.core.precision import PrecisionOps
 
 jax.config.update("jax_enable_x64", True)
 
@@ -237,15 +238,18 @@ def renormalize_split_jd(
     """
     # Keep the residual centered near zero rather than forcing a positive
     # fractional part. This is more stable for repeated time arithmetic.
-    jd1_int = jnp.round(jd1)
+    ops = PrecisionOps.for_values(jd1, jd2)
+    jd1, jd2 = ops.ensure(jd1), ops.ensure(jd2)
+
+    jd1_int = jnp.round(ops.to_f64(jd1))
     jd1_frac = jd1 - jd1_int
 
     jd2_total = jd2 + jd1_frac
 
-    jd2_int = jnp.round(jd2_total)
+    jd2_int = jnp.round(ops.to_f64(jd2_total))
     jd2_frac = jd2_total - jd2_int
 
-    return jd1_int + jd2_int, jd2_frac
+    return ops.from_f64(jd1_int + jd2_int), jd2_frac
 
 
 @jax.jit

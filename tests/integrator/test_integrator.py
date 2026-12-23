@@ -10,8 +10,13 @@ from difforb.core.element import KepElement
 from difforb.core.time.timescale import Time
 from difforb.dynamics.force_model import Force, ForceModel
 from difforb.dynamics.two_body import kepler_propagate
-from difforb.integrator.ias15 import IAS15StepSizeController
-from difforb.integrator.integrator import BiDirectionalInterpolator, NumericalIntegrator
+from difforb.integrator import (
+    BiDirectionalInterpolator,
+    GaussRadauIntegrator,
+    GaussRadauStepSizeController,
+    NumericalIntegrator,
+    RungeKuttaIntegrator,
+)
 from tests.assertions import assert_allclose
 
 jax.config.update("jax_enable_x64", True)
@@ -56,14 +61,15 @@ class ConstantAccelerationForce(Force):
 
 
 @pytest.mark.parametrize(
-    ("method", "kwargs", "pos_atol", "vel_atol"),
+    ("integrator", "pos_atol", "vel_atol"),
     [
-        ("IAS15", {"tol": 1.0e-12, "initial_step": 0.05, "max_steps": 4096}, 3.0e-11, 3.0e-12),
-        ("DOPRI8", {"tol": 1.0e-12, "initial_step": 0.05, "max_steps": 4096}, 3.0e-11, 3.0e-12),
-        ("DOPRI5", {"tol": 1.0e-11, "initial_step": 0.05, "max_steps": 4096}, 3.0e-10, 3.0e-11),
+        (GaussRadauIntegrator(order=15, tol=1.0e-12, initial_step=0.05, max_steps=4096), 3.0e-11, 3.0e-12),
+        (GaussRadauIntegrator(order=19, tol=1.0e-12, initial_step=0.05, max_steps=4096), 3.0e-11, 3.0e-12),
+        (RungeKuttaIntegrator(method="DOPRI8", tol=1.0e-12, initial_step=0.05, max_steps=4096), 3.0e-11, 3.0e-12),
+        (RungeKuttaIntegrator(method="DOPRI5", tol=1.0e-11, initial_step=0.05, max_steps=4096), 3.0e-10, 3.0e-11),
     ],
 )
-def test_integrator_two_body_against_kepler_propagate(method, kwargs, pos_atol, vel_atol):
+def test_integrator_two_body_against_kepler_propagate(integrator, pos_atol, vel_atol):
     tdb = Time.from_tdb_jd(2460741.5, 0.0).tdb()
     element = KepElement.from_classical(
         tdb=tdb,
@@ -79,7 +85,8 @@ def test_integrator_two_body_against_kepler_propagate(method, kwargs, pos_atol, 
     t0_jd1 = jnp.asarray(2460741.0, dtype=float)
     t0_jd2 = jnp.asarray(0.5, dtype=float)
     force_model = ForceModel([CentralGravityForce(GM_SUN)])
-    integrator = NumericalIntegrator(method=method, **kwargs)
+
+    assert isinstance(integrator, NumericalIntegrator)
 
     trajectory = integrator(
         force_model,
@@ -100,13 +107,6 @@ def test_integrator_two_body_against_kepler_propagate(method, kwargs, pos_atol, 
         GM_SUN,
     )
 
-    print(
-        "[integrator.two_body] "
-        f"method={method:<6} "
-        f"pos_max_abs_diff={float(jnp.max(jnp.abs(actual_pos - expected_pos))):+.12e} au "
-        f"vel_max_abs_diff={float(jnp.max(jnp.abs(actual_vel - expected_vel))):+.12e} au/day"
-    )
-
     assert isinstance(trajectory, BiDirectionalInterpolator)
     assert trajectory.shape == ()
     assert_allclose(actual_pos, expected_pos, atol=pos_atol, rtol=0.0)
@@ -116,7 +116,7 @@ def test_integrator_two_body_against_kepler_propagate(method, kwargs, pos_atol, 
 def test_integrator_constant_acceleration_closed_form():
     acceleration = jnp.asarray([2.0e-6, -3.0e-6, 4.0e-6], dtype=float)
     force_model = ForceModel([ConstantAccelerationForce(acceleration)])
-    integrator = NumericalIntegrator(method="DOPRI8", tol=1.0e-13, initial_step=0.05, max_steps=4096)
+    integrator = RungeKuttaIntegrator(method="DOPRI8", tol=1.0e-13, initial_step=0.05, max_steps=4096)
     pos0 = jnp.asarray([1.0, -2.0, 0.5], dtype=float)
     vel0 = jnp.asarray([0.01, 0.02, -0.03], dtype=float)
     y0 = jnp.concatenate([pos0, vel0])
@@ -138,19 +138,13 @@ def test_integrator_constant_acceleration_closed_form():
     expected_pos = pos0 + offsets[:, None] * vel0 + 0.5 * offsets[:, None] * offsets[:, None] * acceleration
     expected_vel = vel0 + offsets[:, None] * acceleration
 
-    print(
-        "[integrator.constant_acc] "
-        f"pos_max_abs_diff={float(jnp.max(jnp.abs(actual_pos - expected_pos))):+.12e} au "
-        f"vel_max_abs_diff={float(jnp.max(jnp.abs(actual_vel - expected_vel))):+.12e} au/day"
-    )
-
     assert_allclose(actual_pos, expected_pos, atol=1.0e-13, rtol=0.0)
     assert_allclose(actual_vel, expected_vel, atol=1.0e-13, rtol=0.0)
 
 
 def test_integrator_bidirectional_forward_derivative():
     force_model = ForceModel([ConstantAccelerationForce([2.0e-6, -3.0e-6, 4.0e-6])])
-    integrator = NumericalIntegrator(method="IAS15", tol=1.0e-12, initial_step=0.05, max_steps=128)
+    integrator = GaussRadauIntegrator(tol=1.0e-12, initial_step=0.05, max_steps=128)
     y0 = jnp.asarray([1.0, -2.0, 0.5, 0.01, 0.02, -0.03], dtype=float)
     t0_jd1 = jnp.asarray(2460741.0, dtype=float)
     t0_jd2 = jnp.asarray(0.5, dtype=float)
@@ -183,7 +177,7 @@ def test_integrator_bidirectional_forward_derivative():
 def test_bidirectional_interpolator_coverage_and_reversed_span():
     acceleration = jnp.asarray([1.0e-6, 0.0, -2.0e-6], dtype=float)
     force_model = ForceModel([ConstantAccelerationForce(acceleration)])
-    integrator = NumericalIntegrator(method="DOPRI8", tol=1.0e-13, initial_step=0.05, max_steps=4096)
+    integrator = RungeKuttaIntegrator(method="DOPRI8", tol=1.0e-13, initial_step=0.05, max_steps=4096)
     pos0 = jnp.asarray([0.2, -0.3, 0.4], dtype=float)
     vel0 = jnp.asarray([0.005, -0.006, 0.007], dtype=float)
     y0 = jnp.concatenate([pos0, vel0])
@@ -209,12 +203,6 @@ def test_bidirectional_interpolator_coverage_and_reversed_span():
     expected_pos = pos0 + sample_offsets[:, None] * vel0 + 0.5 * sample_offsets[:, None] * sample_offsets[:, None] * acceleration
     expected_vel = vel0 + sample_offsets[:, None] * acceleration
 
-    print(
-        "[integrator.coverage] "
-        f"covered={actual_covered.tolist()} "
-        f"pos_max_abs_diff={float(jnp.max(jnp.abs(actual_pos - expected_pos))):+.12e} au"
-    )
-
     assert_allclose(actual_covered, expected_covered, atol=0.0, rtol=0.0)
     assert_allclose(actual_pos, expected_pos, atol=1.0e-13, rtol=0.0)
     assert_allclose(actual_vel, expected_vel, atol=1.0e-13, rtol=0.0)
@@ -223,7 +211,7 @@ def test_bidirectional_interpolator_coverage_and_reversed_span():
 def test_integrator_pointwise_batch_shape():
     acceleration = jnp.asarray([0.0, 0.0, 0.0], dtype=float)
     force_model = ForceModel([ConstantAccelerationForce(acceleration)])
-    integrator = NumericalIntegrator(method="DOPRI8", tol=1.0e-12, initial_step=0.05, max_steps=4096)
+    integrator = RungeKuttaIntegrator(method="DOPRI8", tol=1.0e-12, initial_step=0.05, max_steps=4096)
     pos0 = jnp.asarray([[1.0, 0.0, 0.0], [2.0, -1.0, 0.5]], dtype=float)
     vel0 = jnp.asarray([[0.01, 0.02, 0.03], [-0.02, 0.01, 0.04]], dtype=float)
     y0 = jnp.concatenate([pos0, vel0], axis=-1)
@@ -244,13 +232,6 @@ def test_integrator_pointwise_batch_shape():
     actual_pos, actual_vel = trajectory.evaluate(t0_jd1, t0_jd2 + offsets)
     expected_pos = pos0 + offsets[:, None] * vel0
 
-    print(
-        "[integrator.batch] "
-        f"trajectory_shape={trajectory.shape} "
-        f"pos_shape={actual_pos.shape} "
-        f"vel_shape={actual_vel.shape}"
-    )
-
     assert trajectory.shape == (2,)
     assert actual_pos.shape == (2, 3)
     assert actual_vel.shape == (2, 3)
@@ -260,7 +241,7 @@ def test_integrator_pointwise_batch_shape():
 
 def test_integrator_grid_shape():
     force_model = ForceModel([ConstantAccelerationForce([0.0, 0.0, 0.0])])
-    integrator = NumericalIntegrator(method="DOPRI5", tol=1.0e-10, initial_step=0.05, max_steps=4096)
+    integrator = RungeKuttaIntegrator(method="DOPRI5", tol=1.0e-10, initial_step=0.05, max_steps=4096)
     pos0 = jnp.asarray([[1.0, 0.0, 0.0], [2.0, -1.0, 0.5]], dtype=float)
     vel0 = jnp.asarray([[0.01, 0.02, 0.03], [-0.02, 0.01, 0.04]], dtype=float)
     y0 = jnp.concatenate([pos0, vel0], axis=-1)
@@ -281,91 +262,78 @@ def test_integrator_grid_shape():
     query_offsets = jnp.asarray([-0.5, 0.0, 1.5], dtype=float)
     actual_pos, actual_vel = trajectory.evaluate(2460741.0, 0.5 + query_offsets, grid=True)
 
-    print(
-        "[integrator.grid] "
-        f"trajectory_shape={trajectory.shape} "
-        f"pos_shape={actual_pos.shape} "
-        f"vel_shape={actual_vel.shape}"
-    )
-
     assert trajectory.shape == (2, 2)
     assert actual_pos.shape == (2, 2, 3, 3)
     assert actual_vel.shape == (2, 2, 3, 3)
 
 
-@pytest.mark.parametrize(
-    ("method", "kwargs", "expected_method", "expected_rtol", "expected_atol", "solver_name", "controller_name"),
-    [
-        ("ias15", {"tol": 1.0e-10}, "IAS15", None, 1.0e-10, "IAS15Solver", "IAS15StepSizeController"),
-        ("DOPRI8", {"tol": 3.0e-10}, "DOPRI8", 3.0e-10, 3.0e-10, "Dopri8", "PIDController"),
-        ("DOPRI5", {"tol": None, "rtol": 4.0e-10, "atol": 5.0e-11}, "DOPRI5", 4.0e-10, 5.0e-11, "Dopri5", "PIDController"),
-    ],
-)
-def test_numerical_integrator_resolves_options(
-        method,
-        kwargs,
-        expected_method,
-        expected_rtol,
-        expected_atol,
-        solver_name,
-        controller_name,
-):
-    integrator = NumericalIntegrator(method=method, **kwargs)
-    text = repr(integrator)
+def test_numerical_integrator_is_abstract():
+    with pytest.raises(TypeError):
+        NumericalIntegrator()
 
-    print(
-        "[integrator.options] "
-        f"method={integrator.method:<6} "
-        f"solver={integrator.solver.__class__.__name__} "
-        f"controller={integrator.step_controller.__class__.__name__}"
-    )
 
-    assert integrator.method == expected_method
-    assert integrator.rtol == expected_rtol
-    assert integrator.atol == expected_atol
-    assert integrator.solver.__class__.__name__ == solver_name
-    assert integrator.step_controller.__class__.__name__ == controller_name
-    assert expected_method in text
-    assert solver_name in text
+def test_gauss_radau_and_runge_kutta_options_and_repr():
+    gr = GaussRadauIntegrator(order=19, tol=1.0e-14, precision="d64")
+    assert gr.order == 19
+    assert gr.precision == "d64"
+    assert gr.tol == 1.0e-14
+    assert "GaussRadauIntegrator" in repr(gr)
+    assert "19" in repr(gr)
+    assert "d64" in repr(gr)
+
+    rk8 = RungeKuttaIntegrator(method="dopri8", tol=3.0e-10)
+    assert rk8.method == "DOPRI8"
+    assert rk8.rtol == 3.0e-10
+    assert rk8.atol == 3.0e-10
+    assert rk8.solver.__class__.__name__ == "Dopri8"
+    assert rk8.step_controller.__class__.__name__ == "PIDController"
+    assert "DOPRI8" in repr(rk8)
+
+    rk5 = RungeKuttaIntegrator(method="DOPRI5", tol=None, rtol=4.0e-10, atol=5.0e-11)
+    assert rk5.method == "DOPRI5"
+    assert rk5.rtol == 4.0e-10
+    assert rk5.atol == 5.0e-11
+    assert rk5.solver.__class__.__name__ == "Dopri5"
 
 
 def test_integrator_normalizes_jax_scalar_static_options():
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        integrator = NumericalIntegrator(
-            method="IAS15",
+        integrator = GaussRadauIntegrator(
+            order=jnp.asarray(15, dtype=jnp.int32),
             tol=jnp.asarray(1.0e-10),
             max_steps=jnp.asarray(128, dtype=jnp.int32),
             initial_step=jnp.asarray(1.0e-6),
-            ias15_adaptive_mode=jnp.asarray(2, dtype=jnp.int32),
-            ias15_safety_factor=jnp.asarray(0.25),
-            ias15_min_step=jnp.asarray(0.0),
+            adaptive_mode=jnp.asarray(2, dtype=jnp.int32),
+            safety_factor=jnp.asarray(0.25),
+            min_step=jnp.asarray(0.0),
         )
-        controller = IAS15StepSizeController(adaptive_mode=jnp.asarray(2, dtype=jnp.int32))
+        controller = GaussRadauStepSizeController(adaptive_mode=jnp.asarray(2, dtype=jnp.int32))
 
     assert _static_array_warning_messages(caught) == []
+    assert isinstance(integrator.order, int)
     assert isinstance(integrator.tol, float)
     assert isinstance(integrator.max_steps, int)
     assert isinstance(integrator.initial_step, float)
-    assert isinstance(integrator.ias15_adaptive_mode, int)
+    assert isinstance(integrator.adaptive_mode, int)
     assert isinstance(controller.adaptive_mode, int)
 
 
 @pytest.mark.parametrize(
-    ("kwargs", "match"),
+    ("cls", "kwargs", "match"),
     [
-        ({"method": "RK4"}, "Unknown method"),
-        ({"max_steps": 0}, "max_steps must be"),
-        ({"initial_step": 0.0}, "initial_step must be"),
-        ({"tol": None}, "IAS15 requires tol or atol"),
-        ({"method": "IAS15", "rtol": 1.0e-10}, "IAS15 does not support rtol"),
-        ({"method": "DOPRI8", "tol": None, "rtol": 1.0e-10}, "If only one of rtol or atol"),
-        ({"method": "DOPRI8", "ias15_adaptive_mode": 1}, "ias15_adaptive_mode is only valid"),
-        ({"method": "DOPRI8", "ias15_min_step": 1.0e-6}, "ias15_min_step is only valid"),
+        (GaussRadauIntegrator, {"order": 14}, "odd integer >= 7"),
+        (GaussRadauIntegrator, {"order": 5}, "odd integer >= 7"),
+        (GaussRadauIntegrator, {"max_steps": 0}, "max_steps must be"),
+        (GaussRadauIntegrator, {"initial_step": 0.0}, "initial_step must be"),
+        (GaussRadauIntegrator, {"tol": 0.0}, "tol must be"),
+        (GaussRadauIntegrator, {"adaptive_mode": 3}, "adaptive_mode must be one of"),
+        (GaussRadauIntegrator, {"precision": "fp16"}, "Unknown precision"),
+        (RungeKuttaIntegrator, {"method": "RK4"}, "Unknown Runge-Kutta method"),
+        (RungeKuttaIntegrator, {"tol": None}, "RungeKuttaIntegrator requires tol or both rtol and atol"),
+        (RungeKuttaIntegrator, {"method": "DOPRI8", "tol": None, "rtol": 1.0e-10}, "If only one of rtol or atol"),
     ],
 )
-def test_numerical_integrator_rejects_invalid_options(kwargs, match):
-    print(f"[integrator.invalid_options] kwargs={kwargs}")
-
+def test_integrator_rejects_invalid_options(cls, kwargs, match):
     with pytest.raises(ValueError, match=match):
-        NumericalIntegrator(**kwargs)
+        cls(**kwargs)

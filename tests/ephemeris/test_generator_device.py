@@ -16,7 +16,7 @@ from difforb.core.element import KepElement
 from difforb.core.time.timescale import Time
 from difforb.dynamics.force_model import ForceModel, PPNGravity
 from difforb.ephemeris.generator import EphemerisGenerator
-from difforb.integrator import NumericalIntegrator
+from difforb.integrator import GaussRadauIntegrator
 from difforb.spk.spk import Ephemeris
 from tests.body.test_smallbody_device import assert_device, place
 
@@ -79,7 +79,7 @@ def observables(table, kind):
 @pytest.mark.parametrize("kind", ["vector", "optical", "radar", "radar_transmit", "elements"])
 def test_table_placement_and_grid(scene, selected_device, kind):
     body, model, start, end, times, sites = scene
-    integrator = NumericalIntegrator(tol=1e-12, initial_step=.05, max_steps=64)
+    integrator = GaussRadauIntegrator(tol=1e-12, initial_step=.05, max_steps=64)
     reference = EphemerisGenerator(body.propagate(start, end, model, integrator))
     actual = EphemerisGenerator(body.propagate(start, end, model, integrator, device=selected_device))
     actual, placed_times, placed_sites = place((actual, times, sites), selected_device)
@@ -98,7 +98,7 @@ def test_table_placement_and_grid(scene, selected_device, kind):
 @pytest.mark.parametrize("kind", ["vector", "optical", "radar", "radar_transmit", "elements"])
 def test_propagation_to_table_forward_ad(scene, selected_device, kind):
     body, model, start, end, times, sites = scene
-    integrator = NumericalIntegrator(tol=1e-12, initial_step=.05, max_steps=64)
+    integrator = GaussRadauIntegrator(tol=1e-12, initial_step=.05, max_steps=64)
     template = EphemerisGenerator(body)
 
     def forward(params, device):

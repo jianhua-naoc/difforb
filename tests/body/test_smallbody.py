@@ -14,7 +14,7 @@ from difforb.core.state.state import State
 from difforb.core.time.timescale import Time
 from difforb.dynamics.force_model import Force, ForceModel
 from difforb.dynamics.two_body import kepler_propagate
-from difforb.integrator.integrator import NumericalIntegrator
+from difforb.integrator import GaussRadauIntegrator
 from difforb.spk.spk import Ephemeris
 from tests.assertions import assert_allclose
 
@@ -55,7 +55,7 @@ def force_model():
 
 @pytest.fixture
 def integrator():
-    return NumericalIntegrator(method="IAS15", tol=1.0e-12, initial_step=0.05, max_steps=4096)
+    return GaussRadauIntegrator(tol=1.0e-12, initial_step=0.05, max_steps=4096)
 
 
 def test_state_after_propagate_against_kepler(force_model, integrator, sun):

@@ -12,7 +12,7 @@ from difforb.core.element import KepElement
 from difforb.core.time.timescale import Time
 from difforb.dynamics.dynamic_system import DynamicSystem
 from difforb.ephemeris.generator import EphemerisGenerator
-from difforb.integrator.integrator import NumericalIntegrator
+from difforb.integrator import GaussRadauIntegrator
 from difforb.spk.spk import Ephemeris
 from tests.ephemeris.generator_reference import DE441_SPK_PATH, EPOCH_TDB_JD, SB441_SPK_PATH
 
@@ -46,7 +46,7 @@ def target(default_ephemeris):
     )
     body = SmallBody.create(element, sun=sun)
     force_model = DynamicSystem.from_extended_system(default_ephemeris).build_force_model()
-    integrator = NumericalIntegrator(method="IAS15", tol=1.0e-12, initial_step=0.05, max_steps=4096)
+    integrator = GaussRadauIntegrator(tol=1.0e-12, initial_step=0.05, max_steps=4096)
     return body.propagate(
         Time.from_tdb_jd(EPOCH_TDB_JD, -5.0).tdb(),
         Time.from_tdb_jd(EPOCH_TDB_JD, 5.0).tdb(),

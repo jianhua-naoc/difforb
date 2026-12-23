@@ -4,6 +4,7 @@ from importlib import import_module
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from difforb.core.d64 import Double64
     from difforb.core.element import KepElement
     from difforb.core.geo import ITRF, ITRS, WGS84
     from difforb.core.state import (
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
 _EXPORTS = {
     "Axes": ("difforb.core.state", "Axes"),
     "BCRS": ("difforb.core.state", "BCRS"),
+    "Double64": ("difforb.core.d64", "Double64"),
     "Frame": ("difforb.core.state", "Frame"),
     "GCRS": ("difforb.core.state", "GCRS"),
     "HELIO_ECLIP_J2000": ("difforb.core.state", "HELIO_ECLIP_J2000"),

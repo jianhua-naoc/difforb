@@ -11,15 +11,14 @@ Position is in `au`. Velocity is in `au / day`. Acceleration is in `au / day^2`.
 
 ## Supported Integrators
 
-DiffOrb uses `diffrax` as the integration layer.[^diffrax]
+DiffOrb defines an abstract `NumericalIntegrator` base class with two concrete integrator families:
 
-The public integrator interface supports:
+- `GaussRadauIntegrator`, a parameterized-order, multi-precision adaptive Gauss-Radau integrator (`order=15` is the classic
+  IAS15 scheme; higher odd orders such as `19`, `23`, `27` pair naturally with double-double `precision="d64"`).[^rein-spiegel]
+- `RungeKuttaIntegrator`, explicit adaptive Dormand-Prince solvers (`DOPRI8` and `DOPRI5`) backed by `diffrax`.[^diffrax]
 
-- `IAS15`, the default high-order Gauss-Radau integrator.[^rein-spiegel]
-- `DOPRI8`, an eighth-order Dormand-Prince method from `diffrax`.
-- `DOPRI5`, a fifth-order Dormand-Prince method from `diffrax`.
-
-The method changes numerical error, step count, and run time. It does not change the meaning of the propagated state.
+The integrator and precision choice changes numerical error, step count, and run time. It does not change the meaning of
+the propagated state.
 
 ## Dense Trajectories
 

@@ -26,7 +26,7 @@ The workflow propagates the body to `2035-11-26 UTC`. The extra day keeps the li
 from difforb.core import BCRS, State, Time
 from difforb.dynamics import DynamicSystem
 from difforb.ephemeris import EphemerisGenerator
-from difforb.integrator import NumericalIntegrator
+from difforb.integrator import GaussRadauIntegrator
 from difforb.body import SmallBody
 from difforb.spk import set_default_ephemeris
 
@@ -54,7 +54,7 @@ orbit0 = State(
 
 dynamic_system = DynamicSystem.from_extended_system()
 force_model = dynamic_system.build_force_model()
-integrator = NumericalIntegrator(method="IAS15", tol=1e-12)
+integrator = GaussRadauIntegrator(tol=1e-12)
 
 body = SmallBody(orbit0)
 body = body.propagate(

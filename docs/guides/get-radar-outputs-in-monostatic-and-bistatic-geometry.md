@@ -28,7 +28,7 @@ from difforb.core import BCRS, State, Time
 from difforb.dynamics import DynamicSystem
 from difforb.spk import set_default_ephemeris
 from difforb.ephemeris import EphemerisGenerator
-from difforb.integrator import NumericalIntegrator
+from difforb.integrator import GaussRadauIntegrator
 
 planetary_kernel = "/path/to/your/de441.bsp"
 asteroid_kernel = "/path/to/your/sb441-n16.bsp"
@@ -44,7 +44,7 @@ state0 = State(
 
 body = SmallBody.create(state0)
 force_model = DynamicSystem.from_extended_system().build_force_model()
-integrator = NumericalIntegrator(method="IAS15", tol=1e-12)
+integrator = GaussRadauIntegrator(tol=1e-12)
 body = body.propagate(
     t0.tdb(),
     Time.from_utc_date(2025, 4, 6).tdb(),

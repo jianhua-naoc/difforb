@@ -1,5 +1,9 @@
+from decimal import Decimal, localcontext
+
 import jax
 import jax.numpy as jnp
+
+from difforb.core.d64 import Double64
 
 jax.config.update('jax_enable_x64', True)
 
@@ -26,3 +30,25 @@ INV_C2 = jnp.reciprocal(C * C)
 J2_SUN = jnp.array(2.1961391516529825e-7, dtype=jnp.float64)
 # AU^3/DAY^2
 GM_SUN = jnp.array(2.9591220828411951e-04, dtype=jnp.float64)
+
+
+# Exact 106-bit double-double constants derived from exact IAU definitions.
+with localcontext() as _ctx:
+    _ctx.prec = 60
+    _J2000_DEC = Decimal("2451545")
+    _DAY_S_DEC = Decimal("86400")
+    _AU_M_DEC = Decimal("149597870700")
+    _AU_KM_DEC = _AU_M_DEC / Decimal("1000")
+    _C_KM_SEC_DEC = Decimal("299792.458")
+    _C_DEC = _C_KM_SEC_DEC * _DAY_S_DEC / _AU_KM_DEC
+    _INV_C_DEC = Decimal(1) / _C_DEC
+    _INV_C2_DEC = _INV_C_DEC * _INV_C_DEC
+
+    J2000_D64 = Double64.from_decimal(_J2000_DEC)
+    DAY_S_D64 = Double64.from_decimal(_DAY_S_DEC)
+    AU_M_D64 = Double64.from_decimal(_AU_M_DEC)
+    AU_KM_D64 = Double64.from_decimal(_AU_KM_DEC)
+    C_KM_SEC_D64 = Double64.from_decimal(_C_KM_SEC_DEC)
+    C_D64 = Double64.from_decimal(_C_DEC)
+    INV_C_D64 = Double64.from_decimal(_INV_C_DEC)
+    INV_C2_D64 = Double64.from_decimal(_INV_C2_DEC)

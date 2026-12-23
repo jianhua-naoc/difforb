@@ -47,20 +47,21 @@ Load the planetary kernel. Then build the standard force model and one integrato
 ```python
 from difforb.dynamics import DynamicSystem
 from difforb.spk import set_default_ephemeris
-from difforb.integrator import NumericalIntegrator
+from difforb.integrator import GaussRadauIntegrator
 
 planetary_kernel = "/path/to/your/de441.bsp"
 set_default_ephemeris(planetary_kernel)
 
 force_model = DynamicSystem.from_standard_system().build_force_model()
-integrator = NumericalIntegrator(method="IAS15", tol=1e-12)
+integrator = GaussRadauIntegrator(tol=1e-12)
 
 print(force_model)
 print(integrator)
 ```
 
-This path uses the standard major-body background and the `IAS15` integrator. If you want another integrator, change
-`method` to `"DOPRI8"` or `"DOPRI5"`.
+This path uses the standard major-body background and the default 15th-order `GaussRadauIntegrator` integrator. Use
+`GaussRadauIntegrator(order=19, tol=1e-16, precision="d64")` for double-double precision, or `RungeKuttaIntegrator(method="DOPRI8")` /
+`RungeKuttaIntegrator(method="DOPRI5")` for explicit Runge-Kutta methods.
 
 ## 3. Propagate the orbit
 
@@ -187,9 +188,8 @@ assert table.astrometric_ra.devices() == {device}
 - `body.trajectory` is `None` until you call `propagate(...)`.
 - `body.state(...)` fails if the query epoch is outside the solved interval.
 - `trajectory.evaluate(...)` takes split Julian date parts, not a `Time` object.
-- `tol` is a shorthand tolerance. For `IAS15`, it fills `atol` when `atol` is not given. For `DOPRI8` and `DOPRI5`,
-  it fills missing `rtol` and `atol`. Use explicit `rtol` and `atol` when you need separate relative and absolute
-  tolerances.
+- `GaussRadauIntegrator` takes a single tolerance `tol`, while `RungeKuttaIntegrator` accepts `rtol` and `atol` (with `tol` as a shorthand
+  that fills missing `rtol`/`atol`).
 
 ## Next Steps
 

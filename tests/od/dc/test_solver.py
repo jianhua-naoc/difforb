@@ -27,7 +27,7 @@ from difforb.core.state.frame import BCRS
 from difforb.core.state.state import State
 from difforb.core.time.timescale import Time
 from difforb.dynamics.dynamic_system import DynamicSystem
-from difforb.integrator.integrator import NumericalIntegrator
+from difforb.integrator import GaussRadauIntegrator
 from difforb.od.dc.result import DCResult
 from difforb.od.dc.strategy import expand_dc_strategies
 from difforb.od.dc.solver import DCSolver
@@ -115,7 +115,7 @@ def ground_optical_case(default_ephemeris, *, time_uncertainty_s=np.nan):
     sun = EphemerisBody("sun", eph=default_ephemeris)
     earth = EphemerisBody("earth", eph=default_ephemeris)
     force_model = DynamicSystem.from_extended_system(default_ephemeris).build_force_model()
-    integrator = NumericalIntegrator(method="IAS15", tol=1e-12, max_steps=4096)
+    integrator = GaussRadauIntegrator(tol=1e-12, max_steps=4096)
     t_obs = Time.from_tdb_jd(EPOCH_TDB_JD + OBSERVATION_OFFSETS, jnp.zeros_like(OBSERVATION_OFFSETS))
     expected_state = build_target_state(default_ephemeris)
     values = optical_values_from_state(expected_state, t_obs, OBSERVATORY_CODES, default_ephemeris, force_model, integrator)

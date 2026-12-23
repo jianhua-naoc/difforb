@@ -34,6 +34,27 @@ class Force(BatchableObject):
         """
         pass
 
+    def _prepare(self, tdb_jd1, tdb_jd2):
+        """Return epoch-only background data reused across corrector sweeps, or ``None``."""
+        return None
+
+    def _evaluate_prepared(self, state, background):
+        """Evaluate acceleration using the background returned by :meth:`_prepare`."""
+        raise NotImplementedError
+
+    @property
+    def _is_preparable(self) -> bool:
+        """Whether this force supports epoch-background reuse across corrector sweeps."""
+        cls = type(self)
+        if cls._prepare is Force._prepare:
+            return False
+        # Fall back to ``__call__`` when a subclass overrides ``__call__`` without
+        # also overriding ``_evaluate_prepared``.
+        for base in cls.__mro__:
+            if "__call__" in base.__dict__ or "_evaluate_prepared" in base.__dict__:
+                return "_evaluate_prepared" in base.__dict__
+        return False
+
 
 class ParametrizedForce(Force):
     """Base class for force terms with estimable parameters used by :class:`ForceModel`."""

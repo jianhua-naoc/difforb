@@ -132,7 +132,7 @@ import jax.numpy as jnp
 
 from difforb.core import BCRS, State, Time
 from difforb.dynamics import DynamicSystem
-from difforb.integrator import NumericalIntegrator
+from difforb.integrator import GaussRadauIntegrator
 from difforb.body import SmallBody
 from difforb.spk import set_default_ephemeris
 
@@ -157,7 +157,7 @@ print("BODY_SHAPE", body.shape)
 print("BODY_TRAJECTORY_READY", body.trajectory is not None)
 
 force_model = DynamicSystem.from_standard_system().build_force_model()
-integrator = NumericalIntegrator(method="IAS15", tol=1e-12)
+integrator = GaussRadauIntegrator(tol=1e-12)
 body = body.propagate(
     t0.tdb(),
     Time.from_tdb_date(2025, 1, 8).tdb(),
