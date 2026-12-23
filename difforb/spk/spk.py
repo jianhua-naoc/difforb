@@ -24,7 +24,8 @@ from jax.tree_util import register_pytree_node_class
 import equinox as eqx
 
 from difforb.core.batch import safe_dispatch
-from difforb.core.constants import J2000, DAY_S
+from difforb.core.constants import DAY_S, DAY_S_D64, J2000, J2000_D64
+from difforb.core.precision import PrecisionOps
 from difforb.core.validate import validate_timeview
 
 from difforb.spk.naif import naif
@@ -109,10 +110,11 @@ def compute_chebyshev_polynomial(tdb_scale: float, coefficients: Array) -> Array
     """
     Compute the Chebyshev polynomial by the Clenshaw recurrence.
     """
+    ops = PrecisionOps.for_values(tdb_scale)
     component_num = coefficients.shape[1]
-    bk1 = jnp.zeros(component_num)
-    bk2 = jnp.zeros(component_num)
-    double_tdb_scale = 2. * tdb_scale
+    bk1 = ops.zeros(component_num)
+    bk2 = ops.zeros(component_num)
+    double_tdb_scale = 2.0 * tdb_scale
 
     def body_func(carry, coeff_k):
         bk1, bk2 = carry
@@ -130,15 +132,16 @@ def compute_chebyshev_polynomial_with_derivatives(
         tdb_scale: float, coefficients: Array,
 ) -> tuple[Array, Array, Array]:
     """Compute a Chebyshev polynomial and its first two scale derivatives."""
+    ops = PrecisionOps.for_values(tdb_scale)
     component_num = coefficients.shape[1]
-    zeros = jnp.zeros(component_num)
-    double_tdb_scale = 2. * tdb_scale
+    zeros = ops.zeros(component_num)
+    double_tdb_scale = 2.0 * tdb_scale
 
     def body_func(carry, coeff_k):
         bk1, bk2, dbk1, dbk2, d2bk1, d2bk2 = carry
         bk = coeff_k + double_tdb_scale * bk1 - bk2
-        dbk = 2. * bk1 + double_tdb_scale * dbk1 - dbk2
-        d2bk = 2. * dbk1 + (2. * dbk1 + double_tdb_scale * d2bk1) - d2bk2
+        dbk = 2.0 * bk1 + double_tdb_scale * dbk1 - dbk2
+        d2bk = 4.0 * dbk1 + double_tdb_scale * d2bk1 - d2bk2
         return (bk, bk1, dbk, dbk1, d2bk, d2bk1), None
 
     initial = (zeros, zeros, zeros, zeros, zeros, zeros)
@@ -147,7 +150,7 @@ def compute_chebyshev_polynomial_with_derivatives(
     )
     value = coefficients[-1] + tdb_scale * bk1 - bk2
     first = bk1 + tdb_scale * dbk1 - dbk2
-    second = dbk1 + (dbk1 + tdb_scale * d2bk1) - d2bk2
+    second = 2.0 * dbk1 + tdb_scale * d2bk1 - d2bk2
     return value, first, second
 
 
@@ -156,31 +159,47 @@ def select_spk_polynomial(
         coefficients: Array, tdb_jd1: float, tdb_jd2: float,
 ) -> tuple[Array, Array, Array]:
     """Select one SPK coefficient block and its offset within the chunk."""
+    ops = PrecisionOps.for_values(tdb_jd1, tdb_jd2)
     coefficients = jax.lax.stop_gradient(coefficients)
     seg_starts_sec = jax.lax.stop_gradient(seg_starts_sec)
     chunk_nums = jax.lax.stop_gradient(chunk_nums)
-    tdb_sec = (tdb_jd1 - J2000) * DAY_S + tdb_jd2 * DAY_S
-    seg_idx = jnp.searchsorted(seg_starts_sec, tdb_sec, side='right') - 1
+    j2000 = J2000_D64 if ops.is_d64 else J2000
+    day_s = DAY_S_D64 if ops.is_d64 else DAY_S
+    dt_j2000_1 = (tdb_jd1 - j2000) * day_s
+    dt_j2000_2 = tdb_jd2 * day_s
+    tdb_sec = dt_j2000_1 + dt_j2000_2
+
+    seg_idx = jnp.searchsorted(seg_starts_sec, ops.to_f64(tdb_sec), side='right') - 1
     seg_idx = jnp.clip(seg_idx, 0, seg_starts_sec.shape[0] - 1)
+    if ops.is_d64:
+        seg_idx = jnp.where((seg_idx > 0) & (tdb_sec < seg_starts_sec[seg_idx]), seg_idx - 1, seg_idx)
     segment_coefficients = coefficients[seg_idx]
     seg_start_sec = seg_starts_sec[seg_idx]
-    chunk_length_sec = chunk_lengths_sec[seg_idx]
-    dt_seg1 = (tdb_jd1 - J2000) * DAY_S - seg_start_sec
-    dt_seg2 = tdb_jd2 * DAY_S
+    chunk_length_sec = ops.from_f64(chunk_lengths_sec[seg_idx])
+    dt_seg1 = dt_j2000_1 - seg_start_sec
+    dt_seg2 = dt_j2000_2
     dt_seg = dt_seg1 + dt_seg2
-    chunk_idx = jnp.floor(dt_seg / chunk_length_sec).astype(int)
+    chunk_idx = ops.floor(dt_seg / chunk_length_sec).astype(int)
     chunk_idx = jnp.clip(chunk_idx, 0, chunk_nums[seg_idx] - 1)
     coefficient = segment_coefficients[:, :, chunk_idx]
-    dt_chunk = dt_seg - chunk_idx * chunk_length_sec
+    chunk_offset = chunk_idx.astype(jnp.float64) * chunk_length_sec
+    # Subtract whole-chunk multiples from dt_seg1 before adding dt_seg2 so
+    # fractional-day precision is not lost at epochs far from J2000.
+    dt_chunk = (dt_seg1 - chunk_offset) + dt_seg2
     return coefficient, dt_chunk, chunk_length_sec
 
 
 def normalize_spk_time(dt_chunk: Array, chunk_length_sec: Array) -> Array:
     """Map an SPK chunk offset to its clipped Chebyshev coordinate."""
-    tdb_scale = (2. * dt_chunk / chunk_length_sec) - 1.
+    ops = PrecisionOps.for_values(dt_chunk, chunk_length_sec)
+    tdb_scale = (2.0 * dt_chunk / chunk_length_sec) - 1.0
     # At an endpoint, keep the derivative of the selected polynomial's time
     # coordinate. jnp.clip halves the tangent at equality.
-    return jnp.where(tdb_scale < -1.0, -1.0, jnp.where(tdb_scale > 1.0, 1.0, tdb_scale))
+    return ops.where(
+        tdb_scale < -1.0,
+        ops.from_f64(-1.0),
+        ops.where(tdb_scale > 1.0, ops.from_f64(1.0), tdb_scale),
+    )
 
 
 def compute_position_single(seg_starts_sec: Array, chunk_nums: Array, chunk_lengths_sec: Array, coefficients: Array, tdb_jd1: float,
@@ -237,12 +256,13 @@ def compute_pv_single(seg_starts_sec: Array, chunk_nums: Array, chunk_lengths_se
     tuple[Array, Array]
         Position in kilometers and velocity in kilometers per day.
     """
+    ops = PrecisionOps.for_values(tdb_jd1, tdb_jd2)
     coefficient, dt_chunk, chunk_length_sec = select_spk_polynomial(
         seg_starts_sec, chunk_nums, chunk_lengths_sec, coefficients,
         tdb_jd1, tdb_jd2,
     )
-    day_seconds = jnp.asarray(DAY_S, dtype=dt_chunk.dtype)
-    zero = jnp.zeros_like(chunk_length_sec)
+    day_seconds = DAY_S_D64 if ops.is_d64 else jnp.asarray(DAY_S, dtype=dt_chunk.dtype)
+    zero = ops.zeros_like(chunk_length_sec)
     tdb_scale, scale_rate = jax.jvp(
         normalize_spk_time,
         (dt_chunk, chunk_length_sec),
@@ -279,12 +299,13 @@ def compute_pva_single(seg_starts_sec: Array, chunk_nums: Array, chunk_lengths_s
     tuple[Array, Array, Array]
         Position in kilometers, velocity in kilometers per day, and acceleration in kilometers per day squared.
     """
+    ops = PrecisionOps.for_values(tdb_jd1, tdb_jd2)
     coefficient, dt_chunk, chunk_length_sec = select_spk_polynomial(
         seg_starts_sec, chunk_nums, chunk_lengths_sec, coefficients,
         tdb_jd1, tdb_jd2,
     )
-    day_seconds = jnp.asarray(DAY_S, dtype=dt_chunk.dtype)
-    zero = jnp.zeros_like(chunk_length_sec)
+    day_seconds = DAY_S_D64 if ops.is_d64 else jnp.asarray(DAY_S, dtype=dt_chunk.dtype)
+    zero = ops.zeros_like(chunk_length_sec)
 
     def normalized_time_with_rate(offset):
         return jax.jvp(
@@ -561,7 +582,11 @@ class MergedSegment:
     @staticmethod
     def _tdb_sec(tdb_jd1: Array, tdb_jd2: Array) -> Array:
         """Return seconds from ``J2000`` for split ``TDB`` Julian Dates."""
-        return (jnp.asarray(tdb_jd1) - J2000) * DAY_S + jnp.asarray(tdb_jd2) * DAY_S
+        ops = PrecisionOps.for_values(tdb_jd1, tdb_jd2)
+        t1, t2 = ops.ensure(tdb_jd1), ops.ensure(tdb_jd2)
+        j2000 = J2000_D64 if ops.is_d64 else J2000
+        day_s = DAY_S_D64 if ops.is_d64 else DAY_S
+        return (t1 - j2000) * day_s + t2 * day_s
 
     def is_covered_sec(self, tdb_sec: Array) -> Array:
         """Return whether each epoch is inside any stored segment range.
@@ -576,14 +601,14 @@ class MergedSegment:
         Array
             Boolean scalar or array matching the input epoch shape.
         """
-        tdb_sec = jnp.asarray(tdb_sec)
-        covered = (self.seg_starts_sec <= tdb_sec[..., None]) & (tdb_sec[..., None] <= self.seg_ends_sec)
+        t = PrecisionOps.for_values(tdb_sec).ensure(tdb_sec)[..., None]
+        covered = (self.seg_starts_sec <= t) & (t <= self.seg_ends_sec)
         return jnp.any(covered, axis=-1)
 
     def _check_coverage(self, tdb_jd1: Array, tdb_jd2: Array) -> tuple[Array, Array]:
         """Attach a runtime error to epochs outside the loaded segment coverage."""
-        tdb_jd1 = jnp.asarray(tdb_jd1)
-        tdb_jd2 = jnp.asarray(tdb_jd2)
+        tdb_jd1 = PrecisionOps.for_values(tdb_jd1).ensure(tdb_jd1)
+        tdb_jd2 = PrecisionOps.for_values(tdb_jd2).ensure(tdb_jd2)
         outside = jnp.logical_not(self.is_covered_sec(self._tdb_sec(tdb_jd1, tdb_jd2)))
         message = "SPK evaluation error: requested TDB epoch is outside the loaded SPK coverage."
         return eqx.error_if(tdb_jd1, outside, message), eqx.error_if(tdb_jd2, outside, message)

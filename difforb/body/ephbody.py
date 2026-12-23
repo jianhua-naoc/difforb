@@ -14,7 +14,8 @@ from jaxtyping import Float
 from difforb.core.time.timescale import TDBView
 from difforb.core.validate import validate_timeview
 from difforb.spk.spk import Ephemeris, MergedSegment
-from difforb.core.constants import AU_KM
+from difforb.core.constants import AU_KM, AU_KM_D64
+from difforb.core.precision import PrecisionOps
 from difforb.core.state.frame import BCRS, Frame
 from difforb.core.state.origins import Origin
 from difforb.core.state.state import State
@@ -65,42 +66,48 @@ class EphemerisBody(eqx.Module):
     @eqx.filter_jit
     def _bcrs_pv_jd(self, tdb_jd1: Float[Array, "..."], tdb_jd2: Float[Array, "..."]) -> tuple[
         Float[Array, "... 3"], Float[Array, "... 3"]]:
+        ops = PrecisionOps.for_values(tdb_jd1, tdb_jd2)
+        au_km = AU_KM_D64 if ops.is_d64 else AU_KM
         target_shape = tdb_jd1.shape + (3,)
-        pos = jnp.zeros(target_shape)
-        vel = jnp.zeros(target_shape)
+        pos = ops.zeros(target_shape)
+        vel = ops.zeros(target_shape)
         for seg, sign in zip(self.segments, self.signs):
             p, v = seg.state(tdb_jd1, tdb_jd2)
             pos = pos + sign * p
             vel = vel + sign * v
-        pos = pos / AU_KM
-        vel = vel / AU_KM
+        pos = pos / au_km
+        vel = vel / au_km
         return pos, vel
 
     @eqx.filter_jit
     def _bcrs_pos_jd(self, tdb_jd1: Float[Array, "..."], tdb_jd2: Float[Array, "..."]) -> Float[Array, "... 3"]:
+        ops = PrecisionOps.for_values(tdb_jd1, tdb_jd2)
+        au_km = AU_KM_D64 if ops.is_d64 else AU_KM
         target_shape = tdb_jd1.shape + (3,)
-        pos = jnp.zeros(target_shape)
+        pos = ops.zeros(target_shape)
         for seg, sign in zip(self.segments, self.signs):
             p = seg.pos(tdb_jd1, tdb_jd2)
             pos = pos + sign * p
-        pos = pos / AU_KM
+        pos = pos / au_km
         return pos
 
     @eqx.filter_jit
     def _bcrs_pva_jd(self, tdb_jd1: Float[Array, "..."], tdb_jd2: Float[Array, "..."]) -> tuple[Float[Array, "... 3"],
     Float[Array, "... 3"], Float[Array, "... 3"]]:
+        ops = PrecisionOps.for_values(tdb_jd1, tdb_jd2)
+        au_km = AU_KM_D64 if ops.is_d64 else AU_KM
         target_shape = tdb_jd1.shape + (3,)
-        pos = jnp.zeros(target_shape)
-        vel = jnp.zeros(target_shape)
-        acc = jnp.zeros(target_shape)
+        pos = ops.zeros(target_shape)
+        vel = ops.zeros(target_shape)
+        acc = ops.zeros(target_shape)
         for seg, sign in zip(self.segments, self.signs):
             p, v, a = seg.pva(tdb_jd1, tdb_jd2)
             pos = pos + sign * p
             vel = vel + sign * v
             acc = acc + sign * a
-        pos = pos / AU_KM
-        vel = vel / AU_KM
-        acc = acc / AU_KM
+        pos = pos / au_km
+        vel = vel / au_km
+        acc = acc / au_km
         return pos, vel, acc
 
     @eqx.filter_jit
@@ -236,25 +243,27 @@ class EphemerisBodyBatch(eqx.Module):
                 for position, index in zip(positions, members):
                     segment_values[index] = position
 
+        ops = PrecisionOps.for_values(tdb_jd1, tdb_jd2)
+        au_km = AU_KM_D64 if ops.is_d64 else AU_KM
         target_shape = tdb_jd1.shape + (3,)
         if derivatives:
             body_pva = []
             for path in self.body_paths:
-                position = jnp.zeros(target_shape)
-                velocity = jnp.zeros(target_shape)
-                acceleration = jnp.zeros(target_shape)
+                position = ops.zeros(target_shape)
+                velocity = ops.zeros(target_shape)
+                acceleration = ops.zeros(target_shape)
                 for index, sign in path:
                     segment_position, segment_velocity, segment_acceleration = segment_values[index]
                     position = position + sign * segment_position
                     velocity = velocity + sign * segment_velocity
                     acceleration = acceleration + sign * segment_acceleration
-                body_pva.append((position / AU_KM, velocity / AU_KM, acceleration / AU_KM))
-            return tuple(jnp.stack(values) for values in zip(*body_pva))
+                body_pva.append((position / au_km, velocity / au_km, acceleration / au_km))
+            return tuple(ops.stack(values) for values in zip(*body_pva))
 
         body_positions = []
         for path in self.body_paths:
-            position = jnp.zeros(target_shape)
+            position = ops.zeros(target_shape)
             for index, sign in path:
                 position = position + sign * segment_values[index]
-            body_positions.append(position / AU_KM)
-        return jnp.stack(body_positions)
+            body_positions.append(position / au_km)
+        return ops.stack(body_positions)
