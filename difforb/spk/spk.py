@@ -179,13 +179,24 @@ def select_spk_polynomial(
     dt_seg1 = dt_j2000_1 - seg_start_sec
     dt_seg2 = dt_j2000_2
     dt_seg = dt_seg1 + dt_seg2
-    chunk_idx = ops.floor(dt_seg / chunk_length_sec).astype(int)
+    # Estimate chunk index in float64 to avoid an expensive Double64 division,
+    # then apply an exact 1-step boundary correction using the d64 remainder.
+    chunk_idx = jnp.floor(ops.to_f64(dt_seg) / ops.to_f64(chunk_length_sec)).astype(int)
     chunk_idx = jnp.clip(chunk_idx, 0, chunk_nums[seg_idx] - 1)
-    coefficient = segment_coefficients[:, :, chunk_idx]
     chunk_offset = chunk_idx.astype(jnp.float64) * chunk_length_sec
     # Subtract whole-chunk multiples from dt_seg1 before adding dt_seg2 so
     # fractional-day precision is not lost at epochs far from J2000.
     dt_chunk = (dt_seg1 - chunk_offset) + dt_seg2
+    if ops.is_d64:
+        step_back = (chunk_idx > 0) & (dt_chunk < 0.0)
+        step_fwd = (chunk_idx < chunk_nums[seg_idx] - 1) & (dt_chunk >= chunk_length_sec)
+        chunk_idx = jnp.where(step_back, chunk_idx - 1, jnp.where(step_fwd, chunk_idx + 1, chunk_idx))
+        dt_chunk = ops.where(
+            step_back,
+            dt_chunk + chunk_length_sec,
+            ops.where(step_fwd, dt_chunk - chunk_length_sec, dt_chunk),
+        )
+    coefficient = segment_coefficients[:, :, chunk_idx]
     return coefficient, dt_chunk, chunk_length_sec
 
 

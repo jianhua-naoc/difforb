@@ -14,7 +14,7 @@ from jaxtyping import Float
 from difforb.core.time.timescale import TDBView
 from difforb.core.validate import validate_timeview
 from difforb.spk.spk import Ephemeris, MergedSegment
-from difforb.core.constants import AU_KM, AU_KM_D64
+from difforb.core.constants import INV_AU_KM, INV_AU_KM_D64
 from difforb.core.precision import PrecisionOps
 from difforb.core.state.frame import BCRS, Frame
 from difforb.core.state.origins import Origin
@@ -67,7 +67,8 @@ class EphemerisBody(eqx.Module):
     def _bcrs_pv_jd(self, tdb_jd1: Float[Array, "..."], tdb_jd2: Float[Array, "..."]) -> tuple[
         Float[Array, "... 3"], Float[Array, "... 3"]]:
         ops = PrecisionOps.for_values(tdb_jd1, tdb_jd2)
-        au_km = AU_KM_D64 if ops.is_d64 else AU_KM
+        # Multiply by precomputed 1/AU_KM to avoid Double64 division on every ephemeris call.
+        inv_au_km = INV_AU_KM_D64 if ops.is_d64 else INV_AU_KM
         target_shape = tdb_jd1.shape + (3,)
         pos = ops.zeros(target_shape)
         vel = ops.zeros(target_shape)
@@ -75,27 +76,27 @@ class EphemerisBody(eqx.Module):
             p, v = seg.state(tdb_jd1, tdb_jd2)
             pos = pos + sign * p
             vel = vel + sign * v
-        pos = pos / au_km
-        vel = vel / au_km
+        pos = pos * inv_au_km
+        vel = vel * inv_au_km
         return pos, vel
 
     @eqx.filter_jit
     def _bcrs_pos_jd(self, tdb_jd1: Float[Array, "..."], tdb_jd2: Float[Array, "..."]) -> Float[Array, "... 3"]:
         ops = PrecisionOps.for_values(tdb_jd1, tdb_jd2)
-        au_km = AU_KM_D64 if ops.is_d64 else AU_KM
+        inv_au_km = INV_AU_KM_D64 if ops.is_d64 else INV_AU_KM
         target_shape = tdb_jd1.shape + (3,)
         pos = ops.zeros(target_shape)
         for seg, sign in zip(self.segments, self.signs):
             p = seg.pos(tdb_jd1, tdb_jd2)
             pos = pos + sign * p
-        pos = pos / au_km
+        pos = pos * inv_au_km
         return pos
 
     @eqx.filter_jit
     def _bcrs_pva_jd(self, tdb_jd1: Float[Array, "..."], tdb_jd2: Float[Array, "..."]) -> tuple[Float[Array, "... 3"],
     Float[Array, "... 3"], Float[Array, "... 3"]]:
         ops = PrecisionOps.for_values(tdb_jd1, tdb_jd2)
-        au_km = AU_KM_D64 if ops.is_d64 else AU_KM
+        inv_au_km = INV_AU_KM_D64 if ops.is_d64 else INV_AU_KM
         target_shape = tdb_jd1.shape + (3,)
         pos = ops.zeros(target_shape)
         vel = ops.zeros(target_shape)
@@ -105,9 +106,9 @@ class EphemerisBody(eqx.Module):
             pos = pos + sign * p
             vel = vel + sign * v
             acc = acc + sign * a
-        pos = pos / au_km
-        vel = vel / au_km
-        acc = acc / au_km
+        pos = pos * inv_au_km
+        vel = vel * inv_au_km
+        acc = acc * inv_au_km
         return pos, vel, acc
 
     @eqx.filter_jit
@@ -244,7 +245,8 @@ class EphemerisBodyBatch(eqx.Module):
                     segment_values[index] = position
 
         ops = PrecisionOps.for_values(tdb_jd1, tdb_jd2)
-        au_km = AU_KM_D64 if ops.is_d64 else AU_KM
+        # Multiply by precomputed 1/AU_KM to avoid Double64 division per body.
+        inv_au_km = INV_AU_KM_D64 if ops.is_d64 else INV_AU_KM
         target_shape = tdb_jd1.shape + (3,)
         if derivatives:
             body_pva = []
@@ -257,7 +259,7 @@ class EphemerisBodyBatch(eqx.Module):
                     position = position + sign * segment_position
                     velocity = velocity + sign * segment_velocity
                     acceleration = acceleration + sign * segment_acceleration
-                body_pva.append((position / au_km, velocity / au_km, acceleration / au_km))
+                body_pva.append((position * inv_au_km, velocity * inv_au_km, acceleration * inv_au_km))
             return tuple(ops.stack(values) for values in zip(*body_pva))
 
         body_positions = []
@@ -265,5 +267,5 @@ class EphemerisBodyBatch(eqx.Module):
             position = ops.zeros(target_shape)
             for index, sign in path:
                 position = position + sign * segment_values[index]
-            body_positions.append(position / au_km)
+            body_positions.append(position * inv_au_km)
         return ops.stack(body_positions)

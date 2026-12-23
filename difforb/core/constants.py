@@ -23,6 +23,7 @@ R_SUN = jnp.array(0.004650467260962157, dtype=jnp.float64)  # AU, solar radius
 # Ref: DE441 tech comments
 AU_M = jnp.array(149597870700.0, dtype=jnp.float64)
 AU_KM = jnp.array(149597870.7, dtype=jnp.float64)
+INV_AU_KM = jnp.reciprocal(AU_KM)
 C_KM_SEC = jnp.array(2.9979245800000000e5, dtype=jnp.float64)
 C = C_KM_SEC / AU_KM * DAY_S  # AU/DAY
 INV_C = jnp.reciprocal(C)
@@ -48,6 +49,8 @@ with localcontext() as _ctx:
     DAY_S_D64 = Double64.from_decimal(_DAY_S_DEC)
     AU_M_D64 = Double64.from_decimal(_AU_M_DEC)
     AU_KM_D64 = Double64.from_decimal(_AU_KM_DEC)
+    # Precomputed reciprocal avoids Double64 division during km -> au conversion.
+    INV_AU_KM_D64 = Double64.from_decimal(Decimal(1) / _AU_KM_DEC)
     C_KM_SEC_D64 = Double64.from_decimal(_C_KM_SEC_DEC)
     C_D64 = Double64.from_decimal(_C_DEC)
     INV_C_D64 = Double64.from_decimal(_INV_C_DEC)

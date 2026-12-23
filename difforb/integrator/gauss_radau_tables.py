@@ -37,8 +37,10 @@ class GaussRadauTable:
     b_update_mat: Any
     g_update_mat: Any
     bezier_mat: Any
-    pos_denoms: Any
-    vel_denoms: Any
+    inv_pos_denoms: Any
+    inv_vel_denoms: Any
+    pos_eval_mat: Any
+    vel_eval_mat: Any
 
     @staticmethod
     def validate_order(order: int) -> int:
@@ -154,8 +156,24 @@ class GaussRadauTable:
                 for i in range(m)
             ]
 
-            pos_denoms = [[Decimal((k + 2) * (k + 3))] for k in range(m)]
-            vel_denoms = [[Decimal(k + 2)] for k in range(m)]
+            # Precomputed reciprocals avoid per-substep Double64 division in
+            # dense Horner evaluation and final step updates.
+            inv_pos_denoms = [[one / Decimal((k + 2) * (k + 3))] for k in range(m)]
+            inv_vel_denoms = [[one / Decimal(k + 2)] for k in range(m)]
+
+            # Precomputed node evaluation matrices for fixed Gauss-Radau nodes:
+            # pos_eval_mat[n, k] = h_{n+1}^{k+3} / ((k+2)(k+3)),
+            # vel_eval_mat[n, k] = h_{n+1}^{k+2} / (k+2).
+            # Lets predictor-corrector sweeps replace nested Horner scans with a
+            # single dot product against the polynomial coefficients b.
+            pos_eval_mat = [
+                [(h[n + 1] ** (k + 3)) / Decimal((k + 2) * (k + 3)) for k in range(m)]
+                for n in range(m)
+            ]
+            vel_eval_mat = [
+                [(h[n + 1] ** (k + 2)) / Decimal(k + 2) for k in range(m)]
+                for n in range(m)
+            ]
 
             return {
                 "h": h,
@@ -164,8 +182,10 @@ class GaussRadauTable:
                 "b_update_mat": b_update,
                 "g_update_mat": d_mat,
                 "bezier_mat": bezier,
-                "pos_denoms": pos_denoms,
-                "vel_denoms": vel_denoms,
+                "inv_pos_denoms": inv_pos_denoms,
+                "inv_vel_denoms": inv_vel_denoms,
+                "pos_eval_mat": pos_eval_mat,
+                "vel_eval_mat": vel_eval_mat,
             }
 
     @classmethod
@@ -216,6 +236,8 @@ class GaussRadauTable:
             b_update_mat=_materialize(np_tables["b_update_mat"]),
             g_update_mat=_materialize(np_tables["g_update_mat"]),
             bezier_mat=_materialize(np_tables["bezier_mat"]),
-            pos_denoms=_materialize(np_tables["pos_denoms"]),
-            vel_denoms=_materialize(np_tables["vel_denoms"]),
+            inv_pos_denoms=_materialize(np_tables["inv_pos_denoms"]),
+            inv_vel_denoms=_materialize(np_tables["inv_vel_denoms"]),
+            pos_eval_mat=_materialize(np_tables["pos_eval_mat"]),
+            vel_eval_mat=_materialize(np_tables["vel_eval_mat"]),
         )

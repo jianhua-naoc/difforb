@@ -19,6 +19,7 @@ import equinox as eqx
 import jax
 import jax.numpy as jnp
 from jax import Array
+from jax.custom_derivatives import SymbolicZero
 from jax.typing import ArrayLike
 
 jax.config.update("jax_enable_x64", True)
@@ -71,11 +72,15 @@ def _freeze_f64(x: Array) -> Array:
     return jax.lax.optimization_barrier(jnp.copysign(jnp.abs(x), x))
 
 
-@_freeze_f64.defjvp
 def _freeze_f64_jvp(primals, tangents):
     (x,) = primals
     (t,) = tangents
+    if _is_symbolic_zero(t):
+        return _freeze_f64(x), t
     return _freeze_f64(x), _freeze_f64(t)
+
+
+_freeze_f64.defjvp(_freeze_f64_jvp, symbolic_zeros=True)
 
 
 def _two_prod(a: Array, b: Array) -> tuple[Array, Array]:
@@ -98,10 +103,10 @@ def _d64_add_primal(a_hi: Array, a_lo: Array, b_hi: Array, b_lo: Array) -> tuple
     """IEEE-accurate double-double addition safe under catastrophic cancellation."""
     s1, s2 = _two_sum(a_hi, b_hi)
     t1, t2 = _two_sum(a_lo, b_lo)
-    s2 = s2 + t1
-    s1, s2 = _two_sum(s1, s2)
-    s2 = s2 + t2
-    return _two_sum(s1, s2)
+    c = s2 + t1
+    v_hi, v_lo = _quick_two_sum(s1, c)
+    w = t2 + v_lo
+    return _quick_two_sum(v_hi, w)
 
 
 def _d64_mul_primal(a_hi: Array, a_lo: Array, b_hi: Array, b_lo: Array) -> tuple[Array, Array]:
@@ -145,12 +150,12 @@ def _d64_rsqrt_primal(a_hi: Array, a_lo: Array) -> tuple[Array, Array]:
     y0 = jax.lax.rsqrt(a_hi)
     y0_sq_hi, y0_sq_lo = _two_prod(y0, y0)
     ay2_hi, ay2_lo = _d64_mul_primal(a_hi, a_lo, y0_sq_hi, y0_sq_lo)
-    one = jnp.ones_like(ay2_hi)
-    zero = jnp.zeros_like(ay2_hi)
-    res_hi, res_lo = _d64_add_primal(one, zero, -ay2_hi, -ay2_lo)
-    half_y0 = 0.5 * y0
-    corr_hi, corr_lo = _d64_mul_primal(half_y0, zero, res_hi, res_lo)
-    return _d64_add_primal(y0, zero, corr_hi, corr_lo)
+    # ay2_hi is within ~1e-15 of 1, so (1.0 - ay2_hi) is exact by Sterbenz's
+    # lemma and the O(1e-16) Newton residual only needs float64 arithmetic to
+    # reach full 106-bit accuracy (saving two d64 adds and one d64 mul).
+    res = jax.lax.optimization_barrier(1.0 - ay2_hi) - ay2_lo
+    corr = (0.5 * y0) * res
+    return _quick_two_sum(y0, corr)
 
 
 # =============================================================================
@@ -352,6 +357,36 @@ def d64_scale_pow2(x: Double64, factor: float) -> Double64:
 # Differentiable Double64 primitives with exact d64-precision custom JVP rules
 # =============================================================================
 
+# Symbolic-zero JVP helpers: Double64 kernels contain optimization barriers that
+# prevent XLA from constant-folding materialized zero tangents. Handling
+# SymbolicZero directly skips dead tangent arithmetic for constant operands.
+
+def _is_symbolic_zero(x: Any) -> bool:
+    return isinstance(x, SymbolicZero)
+
+
+def _d64_tangent_is_zero(dx: Double64) -> bool:
+    return _is_symbolic_zero(dx.hi) and _is_symbolic_zero(dx.lo)
+
+
+def _d64_symbolic_zero_like(out: Double64) -> Double64:
+    zero = SymbolicZero(jax.core.ShapedArray(out.shape, jnp.float64))
+    return jax.tree_util.tree_unflatten(jax.tree_util.tree_structure(out), [zero, zero])
+
+
+def _materialize_d64_tangent(dx: Double64) -> Double64:
+    hi = jnp.zeros(dx.hi.aval.shape, dtype=jnp.float64) if _is_symbolic_zero(dx.hi) else dx.hi
+    lo = jnp.zeros(dx.lo.aval.shape, dtype=jnp.float64) if _is_symbolic_zero(dx.lo) else dx.lo
+    return Double64(hi, lo)
+
+
+def _broadcast_d64_tangent(dx: Double64, shape: tuple[int, ...]) -> Double64:
+    val = _materialize_d64_tangent(dx)
+    if val.shape == shape:
+        return val
+    return Double64(jnp.broadcast_to(val.hi, shape), jnp.broadcast_to(val.lo, shape))
+
+
 @jax.custom_jvp
 def d64_add(a: Double64, b: Double64) -> Double64:
     """Add two ``Double64`` arrays."""
@@ -359,11 +394,21 @@ def d64_add(a: Double64, b: Double64) -> Double64:
     return Double64(hi, lo)
 
 
-@d64_add.defjvp
 def _d64_add_jvp(primals, tangents):
     a, b = primals
     da, db = tangents
-    return d64_add(a, b), d64_add(da, db)
+    out = d64_add(a, b)
+    za, zb = _d64_tangent_is_zero(da), _d64_tangent_is_zero(db)
+    if za and zb:
+        return out, _d64_symbolic_zero_like(out)
+    if zb:
+        return out, _broadcast_d64_tangent(da, out.shape)
+    if za:
+        return out, _broadcast_d64_tangent(db, out.shape)
+    return out, d64_add(_materialize_d64_tangent(da), _materialize_d64_tangent(db))
+
+
+d64_add.defjvp(_d64_add_jvp, symbolic_zeros=True)
 
 
 @jax.custom_jvp
@@ -373,11 +418,21 @@ def d64_sub(a: Double64, b: Double64) -> Double64:
     return Double64(hi, lo)
 
 
-@d64_sub.defjvp
 def _d64_sub_jvp(primals, tangents):
     a, b = primals
     da, db = tangents
-    return d64_sub(a, b), d64_sub(da, db)
+    out = d64_sub(a, b)
+    za, zb = _d64_tangent_is_zero(da), _d64_tangent_is_zero(db)
+    if za and zb:
+        return out, _d64_symbolic_zero_like(out)
+    if zb:
+        return out, _broadcast_d64_tangent(da, out.shape)
+    if za:
+        return out, -_broadcast_d64_tangent(db, out.shape)
+    return out, d64_sub(_materialize_d64_tangent(da), _materialize_d64_tangent(db))
+
+
+d64_sub.defjvp(_d64_sub_jvp, symbolic_zeros=True)
 
 
 @jax.custom_jvp
@@ -387,11 +442,24 @@ def d64_mul(a: Double64, b: Double64) -> Double64:
     return Double64(hi, lo)
 
 
-@d64_mul.defjvp
 def _d64_mul_jvp(primals, tangents):
     a, b = primals
     da, db = tangents
-    return d64_mul(a, b), d64_add(d64_mul(da, b), d64_mul(a, db))
+    out = d64_mul(a, b)
+    za, zb = _d64_tangent_is_zero(da), _d64_tangent_is_zero(db)
+    if za and zb:
+        return out, _d64_symbolic_zero_like(out)
+    if zb:
+        return out, d64_mul(_materialize_d64_tangent(da), b)
+    if za:
+        return out, d64_mul(a, _materialize_d64_tangent(db))
+    return out, d64_add(
+        d64_mul(_materialize_d64_tangent(da), b),
+        d64_mul(a, _materialize_d64_tangent(db)),
+    )
+
+
+d64_mul.defjvp(_d64_mul_jvp, symbolic_zeros=True)
 
 
 @jax.custom_jvp
@@ -401,13 +469,22 @@ def d64_div(a: Double64, b: Double64) -> Double64:
     return Double64(hi, lo)
 
 
-@d64_div.defjvp
 def _d64_div_jvp(primals, tangents):
     a, b = primals
     da, db = tangents
     q = d64_div(a, b)
-    dq = d64_div(d64_sub(da, d64_mul(q, db)), b)
+    za, zb = _d64_tangent_is_zero(da), _d64_tangent_is_zero(db)
+    if za and zb:
+        return q, _d64_symbolic_zero_like(q)
+    if zb:
+        return q, d64_div(_materialize_d64_tangent(da), b)
+    if za:
+        return q, d64_div(-d64_mul(q, _materialize_d64_tangent(db)), b)
+    dq = d64_div(d64_sub(_materialize_d64_tangent(da), d64_mul(q, _materialize_d64_tangent(db))), b)
     return q, dq
+
+
+d64_div.defjvp(_d64_div_jvp, symbolic_zeros=True)
 
 
 @jax.custom_jvp
@@ -417,17 +494,21 @@ def d64_sqrt(a: Double64) -> Double64:
     return Double64(hi, lo)
 
 
-@d64_sqrt.defjvp
 def _d64_sqrt_jvp(primals, tangents):
     (a,) = primals
     (da,) = tangents
     s = d64_sqrt(a)
+    if _d64_tangent_is_zero(da):
+        return s, _d64_symbolic_zero_like(s)
     is_zero = (a.hi == 0.0) & (a.lo == 0.0)
     one = d64_ones(s.shape)
     safe_s = d64_where(is_zero, one, s)
-    ds = d64_div(da, d64_scale_pow2(safe_s, 2.0))
+    ds = d64_div(_materialize_d64_tangent(da), d64_scale_pow2(safe_s, 2.0))
     ds = d64_where(is_zero, d64_zeros_like(ds), ds)
     return s, ds
+
+
+d64_sqrt.defjvp(_d64_sqrt_jvp, symbolic_zeros=True)
 
 
 @jax.custom_jvp
@@ -437,14 +518,18 @@ def d64_rsqrt(a: Double64) -> Double64:
     return Double64(hi, lo)
 
 
-@d64_rsqrt.defjvp
 def _d64_rsqrt_jvp(primals, tangents):
     (a,) = primals
     (da,) = tangents
     r = d64_rsqrt(a)
+    if _d64_tangent_is_zero(da):
+        return r, _d64_symbolic_zero_like(r)
     r3 = d64_mul(r, d64_mul(r, r))
-    dr = d64_mul(d64_scale_pow2(r3, -0.5), da)
+    dr = d64_mul(d64_scale_pow2(r3, -0.5), _materialize_d64_tangent(da))
     return r, dr
+
+
+d64_rsqrt.defjvp(_d64_rsqrt_jvp, symbolic_zeros=True)
 
 
 def d64_floor(a: Double64) -> Array:

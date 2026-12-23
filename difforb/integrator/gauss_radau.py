@@ -98,19 +98,17 @@ def predict_pos(
         compensation_pos,
 ):
     """Predict position at normalized substep ``h in [0, 1]`` (Everhart eq. 7)."""
-    dt2 = dt * dt
-    coeffs = b * dt2 / table.pos_denoms
-    coeffs_rev = coeffs[::-1]
+    coeffs_rev = (b * table.inv_pos_denoms)[::-1]
 
     def _horner(carry, c):
         return carry * h + c, None
 
     poly_val, _ = jax.lax.scan(_horner, ops.zeros_like(pos0), coeffs_rev)
-    poly_val = poly_val * (h * h * h)
 
     t = h * dt
-    base = pos0 + vel0 * t + 0.5 * (t * t) * acc0
-    return ops.sub_compensation(base + poly_val, compensation_pos)
+    t2 = t * t
+    base = pos0 + vel0 * t + 0.5 * t2 * acc0
+    return ops.sub_compensation(base + poly_val * (t2 * h), compensation_pos)
 
 
 def predict_vel(
@@ -124,18 +122,16 @@ def predict_vel(
         compensation_vel,
 ):
     """Predict velocity at normalized substep ``h in [0, 1]`` (Everhart eq. 6)."""
-    coeffs = b * dt / table.vel_denoms
-    coeffs_rev = coeffs[::-1]
+    coeffs_rev = (b * table.inv_vel_denoms)[::-1]
 
     def _horner(carry, c):
         return carry * h + c, None
 
     poly_val, _ = jax.lax.scan(_horner, ops.zeros_like(vel0), coeffs_rev)
-    poly_val = poly_val * (h * h)
 
     t = h * dt
     base = vel0 + acc0 * t
-    return ops.sub_compensation(base + poly_val, compensation_vel)
+    return ops.sub_compensation(base + poly_val * (t * h), compensation_vel)
 
 
 def compute_nth_substep_g(ops, acc_nth, acc0, prev_g, r_inv_nth):
@@ -172,15 +168,22 @@ def gauss_radau_predictor_corrector_step(
         eval_prepared_fn: Callable | None = None,
 ) -> tuple[Any, Any, Any, Array]:
     """Run one predictor-corrector sweep over the ``m`` Gauss-Radau substeps."""
+    dt2 = dt * dt
     last_idx = table.m - 1
 
     def _body(carry, inp):
         cur_b, cur_comp_b, cur_g = carry
-        h_n, r_inv_row, b_update_col, n = inp
+        h_n, r_inv_row, b_update_col, pos_eval_row, vel_eval_row, n = inp
 
-        # 1. Predict position and velocity at node n.
-        pos = predict_pos(ops, table, pos0, vel0, acc0, h_n, dt, cur_b, compensation_pos)
-        vel = predict_vel(ops, table, vel0, acc0, h_n, dt, cur_b, compensation_vel)
+        # 1. Predict position and velocity at fixed node h_n using precomputed
+        #    evaluation rows (summed high-to-low order to preserve precision)
+        #    instead of nested Horner scans.
+        t = h_n * dt
+        b_rev = cur_b[::-1]
+        pos_poly = (pos_eval_row[::-1] @ b_rev) * dt2
+        vel_poly = (vel_eval_row[::-1] @ b_rev) * dt
+        pos = ops.sub_compensation(pos0 + vel0 * t + 0.5 * (t * t) * acc0 + pos_poly, compensation_pos)
+        vel = ops.sub_compensation(vel0 + acc0 * t + vel_poly, compensation_vel)
 
         # 2. Evaluate acceleration (reusing prepared node background when available).
         if backgrounds is None:
@@ -206,7 +209,14 @@ def gauss_radau_predictor_corrector_step(
         ret_max_delta = jnp.where(is_last, max_delta_bm, 0.0)
         return (new_b, new_comp_b, new_g), (ret_max_acc, ret_max_delta)
 
-    inputs = (table.h_sub, table.r_inv_mat, table.b_update_mat, jnp.arange(table.m))
+    inputs = (
+        table.h_sub,
+        table.r_inv_mat,
+        table.b_update_mat,
+        table.pos_eval_mat,
+        table.vel_eval_mat,
+        jnp.arange(table.m),
+    )
     (new_b, new_comp_b, new_g), (ret_max_acc, ret_max_delta) = jax.lax.scan(
         _body, (b, compensation_b, g), inputs
     )
@@ -232,13 +242,15 @@ def gauss_radau_predictor_corrector_loop(
         *,
         pc_tol: float,
         max_pc_iter: int,
+        backgrounds: Any = None,
         prepare_fn: Callable | None = None,
         eval_prepared_fn: Callable | None = None,
 ) -> GaussRadauPredCorrState:
     """Iterate predictor-corrector sweeps for one trial step until convergence."""
     pos0, vel0 = state0
-    node_times = t0 + table.h_sub * dt
-    backgrounds = prepare_fn(node_times, args) if prepare_fn is not None else None
+    if backgrounds is None and prepare_fn is not None:
+        node_times = t0 + table.h_sub * dt
+        backgrounds = prepare_fn(node_times, args)
 
     def _cond(state: GaussRadauPredCorrState):
         return (
@@ -311,7 +323,7 @@ def guess_next_b_and_e(ops, table: GaussRadauTable, prev_b, prev_e, ratio: Array
 def integrate_final_pos(ops, table: GaussRadauTable, pos0, vel0, acc0, b, compensation_pos, dt):
     """Integrate converged ``b`` to obtain the end-of-step position."""
     dt2 = dt * dt
-    delta_pos_b = (b * dt2 / table.pos_denoms)[::-1]
+    delta_pos_b = (b * (table.inv_pos_denoms * dt2))[::-1]
     delta_pos_a = (0.5 * acc0 * dt2)[None, :]
     delta_pos_v = (vel0 * dt)[None, :]
     delta_pos = ops.concatenate([delta_pos_b, delta_pos_a, delta_pos_v], axis=0)
@@ -326,7 +338,7 @@ def integrate_final_pos(ops, table: GaussRadauTable, pos0, vel0, acc0, b, compen
 
 def integrate_final_vel(ops, table: GaussRadauTable, vel0, acc0, b, compensation_vel, dt):
     """Integrate converged ``b`` to obtain the end-of-step velocity."""
-    delta_vel_b = (b * dt / table.vel_denoms)[::-1]
+    delta_vel_b = (b * (table.inv_vel_denoms * dt))[::-1]
     delta_vel_a = (acc0 * dt)[None, :]
     delta_vel = ops.concatenate([delta_vel_b, delta_vel_a], axis=0)
 
@@ -396,7 +408,18 @@ def gauss_radau_step(
     guess_b, guess_e = guess_next_b_and_e(ops, table, solver_state.prev_b, solver_state.prev_e, ratio)
     guess_g = table.g_update_mat @ guess_b
 
-    # 2. Predictor-corrector loop.
+    # 2. Prepare force backgrounds for all m collocation nodes plus the step
+    #    endpoint t1 in one batched call (eliminating a duplicate scalar SPK
+    #    evaluation graph at t1), then run the predictor-corrector loop.
+    if prepare_fn is not None:
+        all_times = ops.concatenate([t0 + table.h_sub * dt, t1[None]], axis=0)
+        all_backgrounds = prepare_fn(all_times, args)
+        node_backgrounds = jax.tree_util.tree_map(lambda leaf: leaf[:table.m], all_backgrounds)
+        end_background = _select_node_background(all_backgrounds, table.m)
+    else:
+        node_backgrounds = None
+        end_background = None
+
     init_pred_corr_state = GaussRadauPredCorrState(
         b=guess_b,
         g=guess_g,
@@ -419,7 +442,7 @@ def gauss_radau_step(
         args,
         pc_tol=pc_tol,
         max_pc_iter=max_pc_iter,
-        prepare_fn=prepare_fn,
+        backgrounds=node_backgrounds,
         eval_prepared_fn=eval_prepared_fn,
     )
     b = final_pc.b
@@ -432,9 +455,9 @@ def gauss_radau_step(
         ops, table, vel0, acc0, b, solver_state.prev_compensation_vel, dt
     )
 
-    # 4. Evaluate acceleration at t1.
+    # 4. Evaluate acceleration at t1 (reusing the batched endpoint background).
     y1 = (pos1, vel1)
-    acc1 = acc_fn(t1, y1, args)
+    acc1 = acc_fn(t1, y1, args) if end_background is None else eval_prepared_fn(y1, args, end_background)
 
     # 5. Compute step-size control diagnostics in float64 (stopped gradients).
     b_f64 = jax.lax.stop_gradient(ops.to_f64(b))
@@ -630,8 +653,8 @@ class GaussRadauDenseSolution(eqx.Module):
 
             idx = jax.lax.while_loop(_tie_cond, lambda i: i + 1, idx)
 
-        s0_i = self.s0[idx]
-        dt_i = self.dt[idx]
+        s0_i = ops.stop_gradient(self.s0[idx])
+        dt_i = ops.stop_gradient(self.dt[idx])
         pos0_i = self.y0_pos[idx]
         vel0_i = self.y0_vel[idx]
         acc0_i = self.acc0[idx]
@@ -733,10 +756,10 @@ def solve_gauss_radau(
         dt_abs = ops.stop_gradient(ops.where(is_last_step, remaining, dt_prop))
         dt_abs_f64 = jax.lax.stop_gradient(ops.to_f64(dt_abs))
 
-        dt_signed = dir_val * dt_abs
-        t0_signed = dir_val * st.s_cur
-        s1_trial = ops.where(is_last_step, s_end, st.s_cur + dt_abs)
-        t1_signed = dir_val * s1_trial
+        dt_signed = ops.stop_gradient(dir_val * dt_abs)
+        t0_signed = ops.stop_gradient(dir_val * st.s_cur)
+        s1_trial = ops.stop_gradient(ops.where(is_last_step, s_end, st.s_cur + dt_abs))
+        t1_signed = ops.stop_gradient(dir_val * s1_trial)
 
         # 2. Execute one Gauss-Radau trial step.
         y1, error_info, b, candidate_solver_state = gauss_radau_step(
