@@ -12,6 +12,7 @@ from difforb.body.smallbody import Orbit
 from difforb.body.ephbody import EphemerisBody
 from difforb.core.element import KepElement
 from difforb.core.state.frame import Frame
+from difforb.core.state.origins import Origin
 from difforb.core.state.state import State
 from difforb.dynamics.force_model import ForceModel
 from difforb.od.dc.lsq import LSQTermination, RobustResult
@@ -155,13 +156,23 @@ class DCResult(NamedTuple):
     lsq_diagnostics: LSQDiagnostics
     normalized_residual_rms: float
 
-    def transform(self, target: Frame | Type[KepElement]) -> "DCResult":
+    def transform(
+            self,
+            target: Frame | Type[KepElement],
+            *,
+            sun: EphemerisBody | None = None,
+            earth: EphemerisBody | None = None,
+    ) -> "DCResult":
         """Convert the solved orbit and covariance; pass ``KepElement`` from ``difforb.core`` for Keplerian-element covariance, returned in ``estimate.cov_mat_post``.
 
         Parameters
         ----------
         target : Frame or type[KepElement]
             Target state frame or the :class:`KepElement` class.
+        sun, earth : EphemerisBody or None, optional
+            Sun and Earth ephemeris bodies used when the conversion changes
+            origin. If omitted, any needed body falls back to the registered
+            default ephemeris.
 
         Returns
         -------
@@ -177,8 +188,19 @@ class DCResult(NamedTuple):
         if isinstance(target, Frame) and isinstance(self.estimate.orbit, State) and self.estimate.orbit.frame == target:
             return self
 
-        sun = EphemerisBody("sun")
-        earth = EphemerisBody("earth")
+        src_origin = (
+            Origin.SUN if isinstance(self.estimate.orbit, KepElement)
+            else self.estimate.orbit.frame.origin
+        )
+        dst_origin = (
+            Origin.SUN if target is KepElement
+            else (target.origin if isinstance(target, Frame) else None)
+        )
+        if src_origin != dst_origin:
+            if sun is None and Origin.SUN in (src_origin, dst_origin):
+                sun = EphemerisBody("sun")
+            if earth is None and Origin.EARTH in (src_origin, dst_origin):
+                earth = EphemerisBody("earth")
         epoch_tdb = self.estimate.orbit.tdb
 
         def conversion_func(params: Float[Array, "6+N"]) -> tuple[

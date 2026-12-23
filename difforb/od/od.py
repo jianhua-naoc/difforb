@@ -9,6 +9,7 @@ from difforb.astrometry.debias import DebiasPolicy
 from difforb.astrometry.data import ObservationData
 from difforb.astrometry.reduction.photocenter import PhotocenterCorrection
 from difforb.astrometry.weight import WeightPolicy
+from difforb.body.ephbody import EphemerisBody
 from difforb.body.smallbody import Orbit, SmallBody
 from difforb.core.time.timescale import Time
 from difforb.dynamics.force_model import ForceModel
@@ -239,7 +240,20 @@ class ODSolver:
                 write()
                 continue
             if should_recenter:
-                cur_orbit, _ = recenter_orbit_to_dc_epoch(cur_orbit, stage_epoch, cur_force_model, integrator)
+                recenter_kwargs = {}
+                dc_sun = getattr(self.dc_solver, "sun", None)
+                dc_earth = getattr(self.dc_solver, "earth", None)
+                if dc_sun is not None:
+                    recenter_kwargs["sun"] = dc_sun
+                if dc_earth is not None:
+                    recenter_kwargs["earth"] = dc_earth
+                cur_orbit, _ = recenter_orbit_to_dc_epoch(
+                    cur_orbit,
+                    stage_epoch,
+                    cur_force_model,
+                    integrator,
+                    **recenter_kwargs,
+                )
                 target_tdb = stage_epoch.tdb()
                 write(
                     f"{stage_label} recentered: epoch_jd={float(np.asarray(target_tdb.jd).item()):.9f}, "
@@ -364,6 +378,9 @@ def recenter_orbit_to_dc_epoch(
         stage_epoch: Time,
         force_model: ForceModel,
         integrator: NumericalIntegrator,
+        *,
+        sun: EphemerisBody | None = None,
+        earth: EphemerisBody | None = None,
 ) -> tuple[Orbit, float]:
     """Propagate an orbit to a differential-correction stage epoch when needed.
 
@@ -377,6 +394,10 @@ def recenter_orbit_to_dc_epoch(
         Dynamical model used for the epoch propagation.
     integrator : NumericalIntegrator
         Numerical integrator used for the epoch propagation.
+    sun, earth : EphemerisBody or None, optional
+        Sun and Earth ephemeris bodies used if ``cur_orbit`` must be converted
+        to ``BCRS``. If omitted, each falls back to the registered default
+        ephemeris when needed.
 
     Returns
     -------
@@ -392,7 +413,7 @@ def recenter_orbit_to_dc_epoch(
     if recenter_days <= 1.0e-9:
         return cur_orbit, recenter_days
     return (
-        SmallBody.create(cur_orbit).propagate(
+        SmallBody.create(cur_orbit, sun=sun, earth=earth).propagate(
             cur_orbit.tdb,
             target_tdb,
             force_model,

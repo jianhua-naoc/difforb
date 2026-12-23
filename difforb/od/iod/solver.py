@@ -163,7 +163,14 @@ class IODSolver:
     returns the solution with the smallest full-window angular score.
     """
 
-    def __init__(self, max_iter: int = 30, tol: float = 1e-10) -> None:
+    def __init__(
+            self,
+            max_iter: int = 30,
+            tol: float = 1e-10,
+            *,
+            sun: EphemerisBody | None = None,
+            earth: EphemerisBody | None = None,
+    ) -> None:
         """Initialize an initial-orbit-determination solver.
 
         Parameters
@@ -174,6 +181,10 @@ class IODSolver:
         tol : float, default=1e-10
             Convergence threshold for the final angular residual norm, in
             radians.
+        sun, earth : EphemerisBody or None, optional
+            Sun and Earth ephemeris bodies used to convert observer positions
+            and the solved orbit frame. If omitted, each falls back to the
+            registered default ephemeris when :meth:`solve` runs.
 
         Raises
         ------
@@ -182,6 +193,8 @@ class IODSolver:
         """
         self.max_iter = max_iter
         self.tol = tol
+        self.sun = sun
+        self.earth = earth
         self.key = jrandom.PRNGKey(DEFAULT_IOD_SEED)
 
     def __repr__(self) -> str:
@@ -234,8 +247,9 @@ class IODSolver:
         # -------------------------------------------------------------------------
         # Step 1: Build the prepared optical candidate arrays
         # -------------------------------------------------------------------------
-        sun = EphemerisBody("sun")
-        optical_inputs = build_optical_iod_inputs(data, sun)
+        sun = self.sun if self.sun is not None else EphemerisBody("sun")
+        earth = self.earth if self.earth is not None else EphemerisBody("earth")
+        optical_inputs = build_optical_iod_inputs(data, sun, earth=earth)
 
         sampling_window = resolve_sampling_window(
             optical_inputs.tdb_jd,

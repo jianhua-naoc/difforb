@@ -81,7 +81,7 @@ class SolarJ2Perturbation(Force):
 
     def __init__(
             self,
-            body: EphemerisBody,
+            body: EphemerisBody | None = None,
             j2: Float[ArrayLike, ""] = J2_SUN,
             radius: Float[ArrayLike, ""] = R_SUN,
             pole_unit_vec: Float[ArrayLike, "3"] | None = None,
@@ -90,8 +90,8 @@ class SolarJ2Perturbation(Force):
 
         Parameters
         ----------
-        body : EphemerisBody
-            Solar ephemeris body that supplies the center position and gravitational parameter.
+        body : EphemerisBody or None, optional
+            Solar ephemeris body that supplies the center position and gravitational parameter. If omitted, uses ``EphemerisBody("sun")`` from the registered default ephemeris.
         j2 : Float[ArrayLike, ""], default=J2_SUN
             Positive dimensionless solar ``J2``.
         radius : Float[ArrayLike, ""], default=R_SUN
@@ -99,7 +99,7 @@ class SolarJ2Perturbation(Force):
         pole_unit_vec : Float[ArrayLike, "3"] or None, optional
             Fixed solar pole unit vector in ``BCRS`` axes. If omitted, use the ecliptic-of-J2000 pole expressed in ``ICRS`` axes, matching the OrbFit approximation that neglects solar-spin-axis tilt to the ecliptic.
         """
-        self.body = body
+        self.body = body if body is not None else EphemerisBody("sun")
         self.j2 = jnp.asarray(j2, dtype=float)
         self.radius = jnp.asarray(radius, dtype=float)
         if pole_unit_vec is None:
@@ -159,7 +159,7 @@ class EarthJ2Perturbation(Force):
 
     def __init__(
             self,
-            body: EphemerisBody,
+            body: EphemerisBody | None = None,
             *,
             pole_unit_vec: Float[ArrayLike, "3"],
             j2: Float[ArrayLike, ""] = J2_EARTH,
@@ -170,8 +170,8 @@ class EarthJ2Perturbation(Force):
 
         Parameters
         ----------
-        body : EphemerisBody
-            Earth ephemeris body that supplies the center position and gravitational parameter.
+        body : EphemerisBody or None, optional
+            Earth ephemeris body that supplies the center position and gravitational parameter. If omitted, uses ``EphemerisBody("earth")`` from the registered default ephemeris.
         pole_unit_vec : Float[ArrayLike, "3"]
             Nonzero, finite Earth pole direction in ``ICRS`` axes. It is normalized on construction and held fixed in inertial space; an ``ITRS`` direction must first be transformed to ``ICRS`` at the chosen reference epoch.
         j2 : Float[ArrayLike, ""], default=J2_EARTH
@@ -188,7 +188,7 @@ class EarthJ2Perturbation(Force):
         equinox.EquinoxRuntimeError
             If the pole contains non-finite components or has zero length.
         """
-        self.body = body
+        self.body = body if body is not None else EphemerisBody("earth")
         self.j2 = jnp.asarray(j2, dtype=float)
         self.radius = jnp.asarray(radius, dtype=float)
         self.max_distance = jnp.asarray(max_distance, dtype=float)

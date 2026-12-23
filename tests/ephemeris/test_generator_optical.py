@@ -101,3 +101,19 @@ def test_optical_table_basic_contract(generator, ground_site):
     assert 0.0 <= float(table.phase_angle) <= 180.0
     assert 0.0 <= float(table.elongation) <= 180.0
     assert bool(jnp.isnan(table.mag))
+
+
+def test_ephemeris_generator_explicit_sun_earth_without_default(ephemeris, target, ground_site):
+    from difforb.body import EphemerisBody
+    from difforb.ephemeris import EphemerisGenerator
+    from difforb.spk import clear_default_ephemeris
+
+    sun = EphemerisBody("sun", eph=ephemeris)
+    earth = EphemerisBody("earth", eph=ephemeris)
+    t_obs = Time.from_tt_jd(EPOCH_TDB_JD, 0.0)
+
+    clear_default_ephemeris()
+    gen = EphemerisGenerator(target, sun=sun, earth=earth)
+    table = gen.optical_table(t_obs, ground_site)
+    assert isinstance(table, OpticalTable)
+    assert float(table.delta) > 0.0

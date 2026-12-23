@@ -29,21 +29,30 @@ class EphemerisGenerator(eqx.Module):
     sun: EphemerisBody
     earth: EphemerisBody
 
-    def __init__(self, target: SmallBody):
+    def __init__(
+            self,
+            target: SmallBody,
+            *,
+            sun: EphemerisBody | None = None,
+            earth: EphemerisBody | None = None,
+    ):
         """Initialize the ephemeris generator.
 
         Parameters
         ----------
         target : SmallBody
             Target body with the propagated trajectory.
+        sun, earth : EphemerisBody or None, optional
+            Sun and Earth ephemeris bodies. If omitted, each falls back to the
+            registered default ephemeris.
 
         Notes
         -----
-        The Sun and Earth use the registered default ephemeris. Their arrays are dynamic PyTree leaves. For explicit device placement, place the generator and the query inputs together using ``jax.device_put`` on their array leaves; the target trajectory alone does not select placement for the other inputs.
+        The Sun and Earth arrays are dynamic PyTree leaves. For explicit device placement, place the generator and the query inputs together using ``jax.device_put`` on their array leaves; the target trajectory alone does not select placement for the other inputs.
         """
         self.target = target
-        self.sun = EphemerisBody('sun')
-        self.earth = EphemerisBody('earth')
+        self.sun = sun if sun is not None else EphemerisBody('sun')
+        self.earth = earth if earth is not None else EphemerisBody('earth')
 
     def __repr__(self) -> str:
         return build_repr(

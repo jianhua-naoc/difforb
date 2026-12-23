@@ -82,7 +82,7 @@ class RTNDistanceLawNonGravEffect(ParametrizedForce):
     param_prefix: str = eqx.field(static=True)
     sun: EphemerisBody = eqx.field(metadata={"batch_shared": True})
 
-    def __init__(self, sun: EphemerisBody, estimated_params: Tuple[str, ...] = ('A1', 'A2', 'A3'),
+    def __init__(self, sun: EphemerisBody | None = None, estimated_params: Tuple[str, ...] = ('A1', 'A2', 'A3'),
                  A1: Float[ArrayLike, "..."] = 0.,
                  A2: Float[ArrayLike, "..."] = 0., A3: Float[ArrayLike, "..."] = 0.,
                  alpha: Float[ArrayLike, "..."] = 0.1112620426,
@@ -94,8 +94,8 @@ class RTNDistanceLawNonGravEffect(ParametrizedForce):
 
         Parameters
         ----------
-        sun : EphemerisBody
-            Sun ephemeris body used to build the heliocentric relative state.
+        sun : EphemerisBody or None, optional
+            Sun ephemeris body used to build the heliocentric relative state. If omitted, uses ``EphemerisBody("sun")`` from the registered default ephemeris.
         estimated_params : tuple[str, ...], default=('A1', 'A2', 'A3')
             Names of the estimated parameters.
         A1, A2, A3 : Float[ArrayLike, "..."], default=0
@@ -123,7 +123,7 @@ class RTNDistanceLawNonGravEffect(ParametrizedForce):
         arrays = jnp.broadcast_arrays(*[jnp.asarray(value) for value in values])
         self.params = jnp.stack(arrays[:len(params)], axis=-1)
         self.alpha, self.r0, self.m, self.n, self.k = arrays[len(params):]
-        self.sun = sun
+        self.sun = sun if sun is not None else EphemerisBody("sun")
 
     @property
     def n_estimated_params(self) -> int:
@@ -205,7 +205,7 @@ class CometOutgassingEffect(RTNDistanceLawNonGravEffect):
     The acceleration is ``g(r(t - DT)) * (A1*R + A2*T + A3*N)``. The shifted distance is evaluated by two-body propagation of the current heliocentric state under the Sun's gravity. The ``RTN`` directions use the current state. Positive ``DT`` shifts the activity peak after perihelion; ``DT=0`` gives the symmetric model.
     """
 
-    def __init__(self, sun: EphemerisBody, estimated_params: Tuple[str, ...] = ('A1', 'A2', 'A3'),
+    def __init__(self, sun: EphemerisBody | None = None, estimated_params: Tuple[str, ...] = ('A1', 'A2', 'A3'),
                  A1: Float[ArrayLike, "..."] = 0.,
                  A2: Float[ArrayLike, "..."] = 0., A3: Float[ArrayLike, "..."] = 0., DT: Float[ArrayLike, "..."] = 0.,
                  alpha: Float[ArrayLike, "..."] = 0.1112620426,
@@ -217,8 +217,8 @@ class CometOutgassingEffect(RTNDistanceLawNonGravEffect):
 
         Parameters
         ----------
-        sun : EphemerisBody
-            Sun ephemeris and gravitational parameter used for heliocentric states and the two-body time shift.
+        sun : EphemerisBody or None, optional
+            Sun ephemeris and gravitational parameter used for heliocentric states and the two-body time shift. If omitted, uses ``EphemerisBody("sun")`` from the registered default ephemeris.
         estimated_params : tuple[str, ...], default=('A1', 'A2', 'A3')
             Parameters to estimate. Any subset of ``A1``, ``A2``, ``A3``, and ``DT`` may be selected; unlisted parameters remain fixed.
         A1, A2, A3 : Float[ArrayLike, "..."], default=0
@@ -250,7 +250,7 @@ class CometOutgassingEffect(RTNDistanceLawNonGravEffect):
 class EmpiricalYarkovskyEffect(RTNDistanceLawNonGravEffect):
     """Empirical Yarkovsky-like effect represented by one transverse ``RTN`` term."""
 
-    def __init__(self, sun: EphemerisBody, estimated_params: Tuple[str, ...] = ('A2',),
+    def __init__(self, sun: EphemerisBody | None = None, estimated_params: Tuple[str, ...] = ('A2',),
                  A2: Float[ArrayLike, "..."] = 0.,
                  alpha: Float[ArrayLike, "..."] = 1.0,
                  r0: Float[ArrayLike, "..."] = 1.0, m: Float[ArrayLike, ""] = 2.0,
@@ -277,7 +277,7 @@ class EmpiricalYarkovskyEffect(RTNDistanceLawNonGravEffect):
 class EmpiricalRadiationPressure(RTNDistanceLawNonGravEffect):
     """Empirical solar-radiation-pressure-like effect represented by one radial ``RTN`` term."""
 
-    def __init__(self, sun: EphemerisBody, estimated_params: Tuple[str, ...] = ('A1',),
+    def __init__(self, sun: EphemerisBody | None = None, estimated_params: Tuple[str, ...] = ('A1',),
                  A1: Float[ArrayLike, "..."] = 0.,
                  alpha: Float[ArrayLike, "..."] = 1.0,
                  r0: Float[ArrayLike, "..."] = 1.0, m: Float[ArrayLike, ""] = 2.0,

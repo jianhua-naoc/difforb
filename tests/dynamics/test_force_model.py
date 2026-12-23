@@ -450,3 +450,30 @@ def test_force_model_estimated_param_contract():
     assert model.get_all_estimated_param_names() == ["F1_A", "F1_B", "F2_C"]
     assert_allclose(model.get_all_estimated_params(), jnp.asarray([1.0e-10, 2.0e-10, 3.0e-10], dtype=float), atol=0.0, rtol=0.0)
     assert_allclose(updated.get_all_estimated_params(), jnp.asarray([4.0e-10, 5.0e-10, 6.0e-10], dtype=float), atol=0.0, rtol=0.0)
+
+
+def test_j2_and_nongrav_default_ephemeris_fallback():
+    from pathlib import Path
+
+    from difforb.spk import Ephemeris, clear_default_ephemeris, set_default_ephemeris
+
+    path = Path(__file__).resolve().parents[1] / "data/spk/de441_2017_2025_excerpt.bsp"
+    if not path.exists():
+        pytest.skip("local DE441 SPK excerpt is not installed")
+
+    set_default_ephemeris(Ephemeris(str(path)))
+    try:
+        forces = [
+            SolarJ2Perturbation(),
+            EarthJ2Perturbation(pole_unit_vec=[0.0, 0.0, 1.0]),
+            RTNDistanceLawNonGravEffect(A1=1.0e-10),
+            CometOutgassingEffect(A1=1.0e-10),
+            EmpiricalYarkovskyEffect(A2=1.0e-14),
+            EmpiricalRadiationPressure(A1=1.0e-13),
+        ]
+        assert forces[0].body.naif_name == "SUN"
+        assert forces[1].body.naif_name == "EARTH"
+        for force in forces[2:]:
+            assert force.sun.naif_name == "SUN"
+    finally:
+        clear_default_ephemeris()
