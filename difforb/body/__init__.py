@@ -6,11 +6,10 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from difforb.body.ephbody import EphemerisBody
     from difforb.body.site import Site
-    from difforb.body.smallbody import Orbit, SmallBody
+    from difforb.body.smallbody import SmallBody
 
 _EXPORTS = {
     "EphemerisBody": ("difforb.body.ephbody", "EphemerisBody"),
-    "Orbit": ("difforb.body.smallbody", "Orbit"),
     "Site": ("difforb.body.site", "Site"),
     "SmallBody": ("difforb.body.smallbody", "SmallBody"),
 }

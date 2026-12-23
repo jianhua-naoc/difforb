@@ -10,15 +10,11 @@
 
 ::: difforb.dynamics.EarthJ2Perturbation
 
-::: difforb.dynamics.Force
-
 ::: difforb.dynamics.ForceModel
 
 ::: difforb.dynamics.NewtonianGravity
 
 ::: difforb.dynamics.PPNGravity
-
-::: difforb.dynamics.ParametrizedForce
 
 ::: difforb.dynamics.RTNDistanceLawNonGravEffect
 

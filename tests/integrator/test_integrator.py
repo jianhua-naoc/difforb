@@ -5,17 +5,16 @@ import jax
 import jax.numpy as jnp
 import pytest
 
+import difforb.core
+import difforb.integrator
 from difforb.core.constants import GM_SUN
 from difforb.core.element import KepElement
 from difforb.core.time.timescale import Time
 from difforb.dynamics.force_model import Force, ForceModel
 from difforb.dynamics.two_body import kepler_propagate
-from difforb.integrator import (
-    BiDirectionalInterpolator,
-    GaussRadauIntegrator,
-    GaussRadauStepSizeController,
-    NumericalIntegrator,
-)
+from difforb.integrator import GaussRadauIntegrator
+from difforb.integrator.base import BiDirectionalInterpolator, NumericalIntegrator
+from difforb.integrator.gauss_radau import GaussRadauStepSizeController
 from tests.assertions import assert_allclose
 
 jax.config.update("jax_enable_x64", True)
@@ -289,6 +288,8 @@ def test_gauss_radau_options_and_repr():
     assert "19" in repr(gr)
     assert "d64" in repr(gr)
 
+    assert difforb.integrator.__all__ == ["GaussRadauIntegrator"]
+    assert "Double64" not in difforb.core.__all__
 
 
 def test_integrator_normalizes_jax_scalar_static_options():

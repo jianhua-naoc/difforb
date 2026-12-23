@@ -23,7 +23,7 @@ from difforb.core.state.state import State
 from difforb.core.time.timescale import TDBView
 from difforb.core.validate import validate_timeview
 from difforb.dynamics.force_model import ForceModel
-from difforb.integrator import NumericalIntegrator, BiDirectionalInterpolator
+from difforb.integrator.base import BiDirectionalInterpolator, NumericalIntegrator
 from difforb.report.text import build_repr, format_float_array, format_shape
 
 Orbit = Union[KepElement, State]

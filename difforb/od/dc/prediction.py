@@ -22,7 +22,7 @@ from difforb.core.state.frame import BCRS, Frame
 from difforb.core.state.state import State
 from difforb.core.time.timescale import TDBView, Time
 from difforb.dynamics.force_model import ForceModel
-from difforb.integrator import NumericalIntegrator
+from difforb.integrator.base import NumericalIntegrator
 from difforb.utils import car2sph
 
 jax.config.update("jax_enable_x64", True)

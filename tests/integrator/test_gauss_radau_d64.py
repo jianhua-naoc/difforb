@@ -22,7 +22,8 @@ from difforb.core.d64 import (
 )
 from difforb.core.precision import PrecisionOps
 from difforb.dynamics.force_model import Force, ForceModel
-from difforb.integrator import BiDirectionalInterpolator, GaussRadauIntegrator
+from difforb.integrator import GaussRadauIntegrator
+from difforb.integrator.base import BiDirectionalInterpolator
 from difforb.integrator.gauss_radau import STATUS_SUCCESS
 from difforb.integrator.gauss_radau_tables import GaussRadauTable
 

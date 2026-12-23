@@ -10,11 +10,9 @@ if TYPE_CHECKING:
         EmpiricalRadiationPressure,
         EmpiricalYarkovskyEffect,
         EarthJ2Perturbation,
-        Force,
         ForceModel,
         NewtonianGravity,
         PPNGravity,
-        ParametrizedForce,
         RTNDistanceLawNonGravEffect,
         SolarJ2Perturbation,
     )
@@ -25,11 +23,9 @@ _EXPORTS = {
     "EmpiricalRadiationPressure": ("difforb.dynamics.force_model", "EmpiricalRadiationPressure"),
     "EmpiricalYarkovskyEffect": ("difforb.dynamics.force_model", "EmpiricalYarkovskyEffect"),
     "EarthJ2Perturbation": ("difforb.dynamics.force_model", "EarthJ2Perturbation"),
-    "Force": ("difforb.dynamics.force_model", "Force"),
     "ForceModel": ("difforb.dynamics.force_model", "ForceModel"),
     "NewtonianGravity": ("difforb.dynamics.force_model", "NewtonianGravity"),
     "PPNGravity": ("difforb.dynamics.force_model", "PPNGravity"),
-    "ParametrizedForce": ("difforb.dynamics.force_model", "ParametrizedForce"),
     "RTNDistanceLawNonGravEffect": ("difforb.dynamics.force_model", "RTNDistanceLawNonGravEffect"),
     "SolarJ2Perturbation": ("difforb.dynamics.force_model", "SolarJ2Perturbation"),
 }

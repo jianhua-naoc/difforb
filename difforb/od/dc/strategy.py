@@ -13,7 +13,7 @@ from difforb.astrometry.data import ObservationData, ObservationLayout
 from difforb.astrometry.reduction.photocenter import PhotocenterCorrection
 from difforb.astrometry.weight import WeightPolicy
 from difforb.dynamics.force_model import ForceModel
-from difforb.integrator import NumericalIntegrator
+from difforb.integrator.base import NumericalIntegrator
 from difforb.od.dc.core import (
     bind_linearization,
     solve_differential_correction_batch,

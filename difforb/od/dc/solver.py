@@ -12,7 +12,7 @@ from difforb.body.smallbody import Orbit, SmallBody
 from difforb.core.device import put_arrays
 from difforb.core.validate import coerce_scalar_bool, coerce_scalar_int
 from difforb.dynamics.force_model import ForceModel
-from difforb.integrator import NumericalIntegrator
+from difforb.integrator.base import NumericalIntegrator
 from difforb.od.dc.strategy import (
     dispatch_dc_strategies,
     expand_dc_strategies,

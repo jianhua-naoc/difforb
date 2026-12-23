@@ -1,25 +1,13 @@
-"""Public ephemeris table and product generation helpers."""
+"""Public ephemeris product generator."""
 
 from importlib import import_module
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from difforb.ephemeris.core import (
-        ApsidesTable,
-        CloseApproachTable,
-        OpticalTable,
-        RadarTable,
-        VectorTable,
-    )
     from difforb.ephemeris.generator import EphemerisGenerator
 
 _EXPORTS = {
-    "ApsidesTable": ("difforb.ephemeris.core", "ApsidesTable"),
-    "CloseApproachTable": ("difforb.ephemeris.core", "CloseApproachTable"),
     "EphemerisGenerator": ("difforb.ephemeris.generator", "EphemerisGenerator"),
-    "OpticalTable": ("difforb.ephemeris.core", "OpticalTable"),
-    "RadarTable": ("difforb.ephemeris.core", "RadarTable"),
-    "VectorTable": ("difforb.ephemeris.core", "VectorTable"),
 }
 
 __all__ = sorted(_EXPORTS)

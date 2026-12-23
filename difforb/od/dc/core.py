@@ -5,7 +5,7 @@ from jax import Array
 from jaxtyping import Float
 
 from difforb.dynamics.force_model import ForceModel
-from difforb.integrator import NumericalIntegrator
+from difforb.integrator.base import NumericalIntegrator
 from difforb.od.dc.lsq.core import (
     LinearizationFunction,
     LMOptions,
