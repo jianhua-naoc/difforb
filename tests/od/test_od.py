@@ -28,13 +28,12 @@ EPOCH_TDB_JD = 2460000.5
 class FakeIODSolver:
     def __init__(self, initial_orbit):
         self.initial_orbit = initial_orbit
-        self.max_iter = None
         self.calls = []
 
-    def solve(self, obs, arc_days, max_candidates, init_rho):
+    def solve(self, data, arc_days, max_candidates, init_rho):
         self.calls.append(
             {
-                "obs": obs,
+                "data": data,
                 "arc_days": arc_days,
                 "max_candidates": max_candidates,
                 "init_rho": init_rho,
@@ -235,7 +234,6 @@ def solve_od(obs, iod_solver, dc_solver, dc_strategy, weight_policy=None):
         iod_strategy=IODStrategy(
             arc_days=4.0,
             max_candidates=5,
-            max_iterations=7,
             init_rho=(1.5, 2.5),
         ),
         dc_strategy=dc_strategy,
@@ -266,7 +264,6 @@ def test_od_solver_runs_staged_workflow():
         f"dc_counts={[len(call['data']) for call in dc_solver.calls]}"
     )
 
-    assert iod_solver.max_iter == 7
     assert len(iod_solver.calls) == 1
     assert iod_solver.calls[0]["arc_days"] == 4.0
     assert iod_solver.calls[0]["max_candidates"] == 5

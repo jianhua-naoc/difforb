@@ -28,7 +28,6 @@ DCEpochStrategy = Literal["keep_initial", "arc_midpoint", "weighted_mean"]
 class IODStrategy(NamedTuple):
     arc_days: float = 1.0
     max_candidates: int = 10
-    max_iterations: int = 30
     init_rho: tuple[float, float] = (1.0, 1.0)
 
 
@@ -97,7 +96,7 @@ class ODSolver:
             ],
         )
 
-    def solve(self, obs: ObservationData, force_model: ForceModel,
+    def solve(self, data: ObservationData, force_model: ForceModel,
               integrator: NumericalIntegrator, weight_policy: WeightPolicy, debias_policy: DebiasPolicy,
               outlier_policy: InteractiveOutlierPolicy,
               iod_strategy: IODStrategy = IODStrategy(), dc_strategy: DCStrategy = DCStrategy(),
@@ -108,7 +107,7 @@ class ODSolver:
 
         Parameters
         ----------
-        obs : ObservationData
+        data : ObservationData
             Full observation set available to the orbit-determination run.
         force_model : ForceModel
             Dynamical model passed to the differential-correction stage.
@@ -159,15 +158,14 @@ class ODSolver:
             f"DC({len(stage_arc_days)} stages, epoch={dc_strategy.epoch_strategy})"
         )
         write("=== Orbit Determination Pipeline ===")
-        write(f"Total observations: {len(obs)}")
+        write(f"Total observations: {len(data)}")
         write(f"Strategy: {strategy_str}")
         write()
 
         write("=== Step 1: Initial Orbit Determination (IOD) ===")
         write("Running IOD solver...")
-        self.iod_solver.max_iter = int(iod_strategy.max_iterations)
         iod_result = self.iod_solver.solve(
-            obs,
+            data,
             iod_strategy.arc_days,
             iod_strategy.max_candidates,
             iod_strategy.init_rho,
@@ -188,7 +186,7 @@ class ODSolver:
         initial_epoch = _snap_to_midnight_epoch(cur_orbit.tdb.jd)
         for i, span in enumerate(stage_arc_days):
             stage_selection = select_dc_stage_observations(
-                obs,
+                data,
                 cur_orbit.tdb.time,
                 initial_epoch,
                 span,

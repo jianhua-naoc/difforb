@@ -165,7 +165,7 @@ class IODSolver:
 
     def __init__(
             self,
-            max_iter: int = 30,
+            max_iters: int = 30,
             tol: float = 1e-10,
             *,
             sun: EphemerisBody | None = None,
@@ -175,7 +175,7 @@ class IODSolver:
 
         Parameters
         ----------
-        max_iter : int, default=30
+        max_iters : int, default=30
             Maximum number of Newton iterations allowed in the underlying IOD
             algorithm.
         tol : float, default=1e-10
@@ -191,7 +191,7 @@ class IODSolver:
         ValueError
             Raised when a numeric parameter falls outside its allowed range.
         """
-        self.max_iter = max_iter
+        self.max_iters = max_iters
         self.tol = tol
         self.sun = sun
         self.earth = earth
@@ -201,12 +201,12 @@ class IODSolver:
         return build_repr(
             self.__class__.__name__,
             [
-                ("max_iter", str(self.max_iter)),
+                ("max_iters", str(self.max_iters)),
                 ("tol", format_float_array(self.tol)),
             ],
         )
 
-    def solve(self, data: ObservationData, max_arc_days: float = 1.0, candidates_num: int = 10,
+    def solve(self, data: ObservationData, arc_days: float = 1.0, max_candidates: int = 10,
               init_rho: tuple[float, float] = (1.0, 1.0)) -> IODResult:
         """Solve for an initial orbit by sampling observation triplets.
 
@@ -216,13 +216,13 @@ class IODSolver:
             Single-target observation bundle. Ground-based optical and
             space-based optical observations are used by this stage. Radar
             observations are ignored.
-        max_arc_days : float, default=1.0
+        arc_days : float, default=1.0
             Width of the sampling window, in days. The window is centered on
             the middle sorted observation and is used to restrict the pool of
             optical observations available for IOD triplets. If the nominal
             window contains fewer than three observations, the full filtered
             optical arc is used instead.
-        candidates_num : int, default=10
+        max_candidates : int, default=10
             Number of random triplets to sample and solve.
         init_rho : tuple[float, float], default=(1.0, 1.0)
             Initial line-of-sight range guesses for the first and third
@@ -253,12 +253,12 @@ class IODSolver:
 
         sampling_window = resolve_sampling_window(
             optical_inputs.tdb_jd,
-            max_arc_days,
+            arc_days,
         )
         self.key, solve_key = jrandom.split(self.key)
         candidate_triplet_indices = sample_triplet_indices(
             sampling_window,
-            candidates_num,
+            max_candidates,
             solve_key,
         )
         candidate_triplets = build_triplet_batch(optical_inputs, candidate_triplet_indices)
@@ -266,7 +266,7 @@ class IODSolver:
         # -------------------------------------------------------------------------
         # Step 2: Solve all sampled triplets with Double-r
         # -------------------------------------------------------------------------
-        init_rho_batch = jnp.broadcast_to(jnp.asarray(init_rho, dtype=jnp.float64), (candidates_num, 2))
+        init_rho_batch = jnp.broadcast_to(jnp.asarray(init_rho, dtype=jnp.float64), (max_candidates, 2))
         candidate_result = double_r_iod(
             candidate_triplets.site_pos,
             candidate_triplets.los_unit,
@@ -275,7 +275,7 @@ class IODSolver:
             mu=sun.gm,
             init_rho=init_rho_batch,
             min_rho=IOD_RANGE_FLOOR_AU,
-            max_iter=self.max_iter,
+            max_iter=self.max_iters,
             tol=self.tol,
         )
 

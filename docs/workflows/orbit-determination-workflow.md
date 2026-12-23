@@ -85,7 +85,7 @@ integrator = GaussRadauIntegrator(
 solver = ODSolver(
     IODSolver(),
     DCSolver(
-        lsq_max_iters=20,
+        max_iters=20,
         sun=EphemerisBody("sun", eph=ephemeris),
         earth=EphemerisBody("earth", eph=ephemeris),
     ),

@@ -32,7 +32,7 @@ class DCSolver:
     """Differential correction with optional compiled solver control flow."""
 
     def __init__(self,
-                 lsq_max_iters: int = 20,
+                 max_iters: int = 20,
                  *,
                  solver_jit: bool = False,
                  sun: EphemerisBody | None = None,
@@ -41,7 +41,7 @@ class DCSolver:
 
         Parameters
         ----------
-        lsq_max_iters : int, default=20
+        max_iters : int, default=20
             Maximum accepted steps in each least-squares solve.
         solver_jit : bool, default=False
             Compile the complete least-squares and outlier-rejection control
@@ -50,9 +50,9 @@ class DCSolver:
         sun, earth : EphemerisBody or None, optional
             Ephemeris bodies used by frame conversion and measurement models.
         """
-        self.lsq_max_iter = coerce_scalar_int("lsq_max_iters", lsq_max_iters)
-        if self.lsq_max_iter < 0:
-            raise ValueError("`lsq_max_iters` must be nonnegative.")
+        self.max_iters = coerce_scalar_int("max_iters", max_iters)
+        if self.max_iters < 0:
+            raise ValueError("`max_iters` must be nonnegative.")
         self.solver_jit = coerce_scalar_bool("solver_jit", solver_jit)
         self.sun = sun if sun is not None else EphemerisBody("sun")
         self.earth = earth if earth is not None else EphemerisBody("earth")
@@ -61,7 +61,7 @@ class DCSolver:
         return build_repr(
             self.__class__.__name__,
             [
-                ("lsq_max_iter", str(self.lsq_max_iter)),
+                ("max_iters", str(self.max_iters)),
                 ("solver_jit", str(self.solver_jit)),
             ],
         )
@@ -164,7 +164,7 @@ class DCSolver:
             prepared_strategies = put_arrays(prepared_strategies, device)
             result_initial_state = put_arrays(initial_state, device)
         least_squares = LeastSquares(
-            max_iter=self.lsq_max_iter,
+            max_iter=self.max_iters,
             solver_jit=self.solver_jit and reporter is None,
         )
 

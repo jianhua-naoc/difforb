@@ -145,7 +145,7 @@ def solve_ground_optical_case(
         time_uncertainty_s=time_uncertainty_s,
     )
     result = DCSolver(
-        lsq_max_iters=20,
+        max_iters=20,
         solver_jit=solver_jit,
         sun=sun,
         earth=earth,
@@ -307,7 +307,7 @@ def test_dc_solver_contract(default_ephemeris):
 def test_dc_solver_batches_compatible_strategies_on_requested_device(default_ephemeris):
     sun, earth, force_model, integrator, data, initial_state, _ = ground_optical_case(default_ephemeris)
     solver = DCSolver(
-        lsq_max_iters=20,
+        max_iters=20,
         solver_jit=True,
         sun=sun,
         earth=earth,

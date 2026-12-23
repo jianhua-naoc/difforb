@@ -37,28 +37,28 @@ print("N_RADAR", obs.num_radar)
 
 The `IODSolver(...)` constructor controls the Double-r iteration:
 
-- `max_iter`: the maximum number of Newton updates for each candidate triplet.
+- `max_iters`: the maximum number of Newton updates for each candidate triplet.
 - `tol`: the convergence threshold for the final angular residual norm, in radians.
 
 `IODSolver.solve(...)` then samples candidate observation triplets inside a time window. Its main arguments are:
 
 - `data`: the `ObservationData` object. `IODSolver` uses optical observations from it. Radar observations are ignored.
-- `max_arc_days`: the width of the optical sampling window in days. The window is centered on the middle sorted optical observation. If the window has fewer than three observations, the solver uses the full filtered optical arc.
-- `candidates_num`: the number of candidate triplets to sample and solve.
+- `arc_days`: the width of the optical sampling window in days. The window is centered on the middle sorted optical observation. If the window has fewer than three observations, the solver uses the full filtered optical arc.
+- `max_candidates`: the number of candidate triplets to sample and solve.
 - `init_rho`: the initial line-of-sight range guesses for the Double-r iteration. The two values are for the first and third observations in each triplet, in `au`. The default is `(1.0, 1.0)`.
 
-`IOD` uses a two-body model, so `max_arc_days` should stay short. The default is `1.0` day. Increase it only when the short window does not provide enough useful triplets.
+`IOD` uses a two-body model, so `arc_days` should stay short. The default is `1.0` day. Increase it only when the short window does not provide enough useful triplets.
 
-Most runs only need to set `data`, `max_arc_days`, and `candidates_num`.
+Most runs only need to set `data`, `arc_days`, and `max_candidates`.
 
 ```python
 from difforb.od import IODSolver
 
-iod = IODSolver(max_iter=20, tol=1e-8)
+iod = IODSolver(max_iters=20, tol=1e-8)
 iod_result = iod.solve(
     obs,
-    max_arc_days=1.0,
-    candidates_num=3,
+    arc_days=1.0,
+    max_candidates=3,
 )
 
 initial_orbit = iod_result.initial_orbit
@@ -92,7 +92,7 @@ The output above used a local `2025_BC10-online.psv` file saved from the online 
 
 - Do not use the IOD result as the final fitted orbit. It is only an initial guess.
 - `IODSolver` uses only optical observations. Radar rows are used later in differential correction.
-- A shorter `max_arc_days` can fail if the time window has fewer than three optical observations.
+- A shorter `arc_days` can fail if the time window has fewer than three optical observations.
 
 ## Next Steps
 

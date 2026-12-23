@@ -123,10 +123,10 @@ def synthetic_arc(default_ephemeris):
 def test_iod_solver_recovers_arc(default_ephemeris):
     data, expected_orbit, init_rho = synthetic_arc(default_ephemeris)
 
-    result = IODSolver(max_iter=30, tol=1.0e-10).solve(
+    result = IODSolver(max_iters=30, tol=1.0e-10).solve(
         data,
-        max_arc_days=10.0,
-        candidates_num=1,
+        arc_days=10.0,
+        max_candidates=1,
         init_rho=init_rho,
     )
 
@@ -154,10 +154,10 @@ def test_iod_solver_requires_three(default_ephemeris):
     )
 
     with pytest.raises(ValueError, match="at least 3 observations"):
-        IODSolver(max_iter=5, tol=1.0e-8).solve(
+        IODSolver(max_iters=5, tol=1.0e-8).solve(
             observation_data(optical),
-            max_arc_days=10.0,
-            candidates_num=1,
+            arc_days=10.0,
+            max_candidates=1,
             init_rho=(1.0, 1.0),
         )
 
@@ -165,10 +165,10 @@ def test_iod_solver_requires_three(default_ephemeris):
 def test_iod_solver_contract(default_ephemeris):
     data, _, init_rho = synthetic_arc(default_ephemeris)
 
-    result = IODSolver(max_iter=30, tol=1.0e-10).solve(
+    result = IODSolver(max_iters=30, tol=1.0e-10).solve(
         data,
-        max_arc_days=10.0,
-        candidates_num=1,
+        arc_days=10.0,
+        max_candidates=1,
         init_rho=init_rho,
     )
 

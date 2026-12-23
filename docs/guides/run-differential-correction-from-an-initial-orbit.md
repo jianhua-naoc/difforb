@@ -57,10 +57,10 @@ obs = ObservationData(
 sun = EphemerisBody("sun")
 earth = EphemerisBody("earth")
 
-initial_orbit = IODSolver(max_iter=20, tol=1e-8).solve(
+initial_orbit = IODSolver(max_iters=20, tol=1e-8).solve(
     obs,
-    max_arc_days=3.0,
-    candidates_num=5,
+    arc_days=3.0,
+    max_candidates=5,
 ).initial_orbit
 
 system = DynamicSystem()
@@ -84,7 +84,7 @@ This example uses a `DynamicSystem` with only Sun Newtonian gravity, so the code
 
 The `DCSolver(...)` constructor accepts these arguments:
 
-- `lsq_max_iters`: maximum number of least-squares iterations.
+- `max_iters`: maximum number of least-squares iterations.
 - `solver_jit`: whether to compile the complete fitting and rejection loops; default `False`. The default favors lower first-call compilation cost, while residual, Jacobian, and propagation calculations still use JAX compilation.
 - `sun`: an `EphemerisBody` object for the Sun.
 - `earth`: an `EphemerisBody` object for the Earth.
@@ -92,7 +92,7 @@ The `DCSolver(...)` constructor accepts these arguments:
 If `sun` or `earth` is omitted, `DCSolver` creates `EphemerisBody("sun")` or `EphemerisBody("earth")` during construction.
 
 ```python
-dc = DCSolver(lsq_max_iters=8, sun=sun, earth=earth)
+dc = DCSolver(max_iters=8, sun=sun, earth=earth)
 ```
 
 For repeated fits, enable whole-solver compilation with `DCSolver(solver_jit=True, sun=sun, earth=earth)`. The default avoids this large compilation step, but individual numerical steps and model kernels still compile. Compare first-call and repeated-call times for your workload; neither mode is always faster.
@@ -179,7 +179,7 @@ from difforb.astrometry import UnitWeightPolicy
 
 gpu = jax.devices("gpu")[0]
 batch_dc = DCSolver(
-    lsq_max_iters=8,
+    max_iters=8,
     solver_jit=True,
     sun=sun,
     earth=earth,

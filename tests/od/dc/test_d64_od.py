@@ -206,7 +206,7 @@ def test_d64_dcsolver_mixed_optical_radar_and_solver_jit(default_ephemeris):
         BCRS,
     )
 
-    result_host = DCSolver(lsq_max_iters=15, solver_jit=False, sun=sun, earth=earth).solve(
+    result_host = DCSolver(max_iters=15, solver_jit=False, sun=sun, earth=earth).solve(
         data,
         init_state,
         force_model,
@@ -232,7 +232,7 @@ def test_d64_dcsolver_mixed_optical_radar_and_solver_jit(default_ephemeris):
         input_indices=np.asarray([], dtype=int),
     )
     opt_only_data = ObservationData(name="synthetic-d64-opt", optical=data.optical, radar=empty_radar)
-    result_host_opt = DCSolver(lsq_max_iters=15, solver_jit=False, sun=sun, earth=earth).solve(
+    result_host_opt = DCSolver(max_iters=15, solver_jit=False, sun=sun, earth=earth).solve(
         opt_only_data,
         init_state,
         force_model,
@@ -241,7 +241,7 @@ def test_d64_dcsolver_mixed_optical_radar_and_solver_jit(default_ephemeris):
         NoDebiasPolicy(),
         InteractiveOutlierPolicy(auto_rejecter=None, enable_auto_rejecter=False, max_iters=1),
     )
-    result_jit = DCSolver(lsq_max_iters=15, solver_jit=True, sun=sun, earth=earth).solve(
+    result_jit = DCSolver(max_iters=15, solver_jit=True, sun=sun, earth=earth).solve(
         opt_only_data,
         init_state,
         force_model,

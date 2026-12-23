@@ -85,22 +85,21 @@ The `ODSolver(...)` constructor accepts these arguments:
 from difforb.od import DCSolver, IODSolver, ODSolver
 
 solver = ODSolver(
-    IODSolver(max_iter=20, tol=1e-8),
-    DCSolver(lsq_max_iters=8, sun=sun, earth=earth),
+    IODSolver(max_iters=20, tol=1e-8),
+    DCSolver(max_iters=8, sun=sun, earth=earth),
 )
 ```
 
 ## 3. Configure the IOD and DC strategies
 
 `ODSolver` is useful because it can run IOD on a chosen short arc, then run DC on one or more selected arc widths.
-`IODStrategy` controls the IOD arc, candidate count, iteration limit, and range guesses. `DCStrategy` controls the DC
+`IODStrategy` controls the IOD arc, candidate count, and range guesses. `DCStrategy` controls the DC
 arc list, minimum observation count, and solve epoch for each stage.
 
 `IODStrategy(...)` accepts these arguments:
 
 - `arc_days`: width of the optical arc used by `IODSolver`, in days.
 - `max_candidates`: number of candidate triplets to try.
-- `max_iterations`: maximum number of Double-r iterations for each candidate triplet.
 - `init_rho`: initial line-of-sight range guesses for Double-r, in `au`.
 
 `DCStrategy(...)` accepts these arguments:
@@ -123,7 +122,6 @@ from difforb.od import DCStrategy, IODStrategy
 iod_strategy = IODStrategy(
     arc_days=3.0,
     max_candidates=5,
-    max_iterations=20,
     init_rho=(1.0, 1.0),
 )
 
@@ -135,7 +133,6 @@ dc_strategy = DCStrategy(
 
 print("IOD_ARC_DAYS", iod_strategy.arc_days)
 print("IOD_MAX_CANDIDATES", iod_strategy.max_candidates)
-print("IOD_MAX_ITERATIONS", iod_strategy.max_iterations)
 print("DC_ARCS", dc_strategy.incremental_arc_days)
 print("DC_MIN_OBSERVATIONS", dc_strategy.min_observations)
 print("DC_EPOCH_STRATEGY", dc_strategy.epoch_strategy)
@@ -144,7 +141,6 @@ print("DC_EPOCH_STRATEGY", dc_strategy.epoch_strategy)
 ```text title="Output"
 IOD_ARC_DAYS 3.0
 IOD_MAX_CANDIDATES 5
-IOD_MAX_ITERATIONS 20
 DC_ARCS [3.0]
 DC_MIN_OBSERVATIONS 3
 DC_EPOCH_STRATEGY keep_initial
@@ -156,7 +152,7 @@ This example uses one short DC stage. For a real fit, set `incremental_arc_days`
 
 `ODSolver.solve(...)` runs one integrated orbit-determination solve. Its main arguments are:
 
-- `obs`: the `ObservationData` object used in the fit.
+- `data`: the `ObservationData` object used in the fit.
 - `force_model`: the dynamical model used during propagation.
 - `integrator`: the numerical integrator used with the force model.
 - `weight_policy`: the rule that assigns observation weights.
