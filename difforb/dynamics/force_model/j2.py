@@ -14,6 +14,7 @@ from jaxtyping import ArrayLike, Float
 from difforb.body.ephbody import EphemerisBody
 from difforb.core.constants import AU_M, J2_SUN, R_SUN
 from difforb.core.geo import ITRF
+from difforb.core.precision import F64Ops
 from difforb.core.state.axes import Axes, axes_to_icrs_rotation
 from difforb.dynamics.force_model.base import Force
 
@@ -55,7 +56,7 @@ def compute_j2_acceleration_vec(
     Float[Array, "3"]
         ``J2`` acceleration in ``au / day^2``.
     """
-    r_vec = pos - pos_center
+    r_vec = F64Ops.ensure(pos - pos_center)
     r2 = jnp.dot(r_vec, r_vec)
     r_inv = jax.lax.rsqrt(r2)
     r_inv2 = r_inv * r_inv
@@ -129,8 +130,14 @@ class SolarJ2Perturbation(Force):
         Float[Array, "3"]
             Solar ``J2`` acceleration in ``au / day^2``.
         """
+        return self._evaluate_prepared(state, self._prepare(tdb_jd1, tdb_jd2))
+
+    def _prepare(self, tdb_jd1, tdb_jd2):
+        """Return solar position in ``BCRS`` at one ``TDB`` epoch, in ``au``."""
+        return self.body._bcrs_pos_jd(tdb_jd1, tdb_jd2)
+
+    def _evaluate_prepared(self, state, pos_center):
         pos, _ = state
-        pos_center = self.body._bcrs_pos_jd(tdb_jd1, tdb_jd2)
         return compute_j2_acceleration_vec(pos, pos_center, self.body.gm, self.j2, self.radius, self.pole_unit_vec)
 
     @property
@@ -216,9 +223,15 @@ class EarthJ2Perturbation(Force):
         Float[Array, "3"]
             Earth ``J2`` acceleration in ``au / day^2``. It is zero outside ``max_distance``.
         """
+        return self._evaluate_prepared(state, self._prepare(tdb_jd1, tdb_jd2))
+
+    def _prepare(self, tdb_jd1, tdb_jd2):
+        """Return Earth position in ``BCRS`` at one ``TDB`` epoch, in ``au``."""
+        return self.body._bcrs_pos_jd(tdb_jd1, tdb_jd2)
+
+    def _evaluate_prepared(self, state, pos_center):
         pos, _ = state
-        pos_center = self.body._bcrs_pos_jd(tdb_jd1, tdb_jd2)
-        dist = jnp.linalg.norm(pos - pos_center)
+        dist = jnp.linalg.norm(F64Ops.ensure(pos - pos_center))
         j2_acc = compute_j2_acceleration_vec(
             pos, pos_center, self.body.gm, self.j2, self.radius, self.pole_unit_vec
         )

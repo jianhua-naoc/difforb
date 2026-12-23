@@ -12,6 +12,7 @@ from jax import Array
 from jaxtyping import ArrayLike, Float
 
 from difforb.body.ephbody import EphemerisBody
+from difforb.core.precision import F64Ops
 from difforb.dynamics.force_model.base import ParametrizedForce
 from difforb.dynamics.two_body import kepler_propagate
 
@@ -48,9 +49,9 @@ def compute_rtn_distance_law_non_grav_acceleration(pos: Float[Array, "3"], vel: 
     Float[Array, "3"]
         Non-gravitational acceleration in ``au / day^2``.
     """
-    r = pos - pos_sun
+    r = F64Ops.ensure(pos - pos_sun)
     r_dist = jnp.linalg.norm(r)
-    v = vel - vel_sun
+    v = F64Ops.ensure(vel - vel_sun)
 
     r_r0 = r_dist / r0
     if DT is not None:
@@ -178,11 +179,19 @@ class RTNDistanceLawNonGravEffect(ParametrizedForce):
         Float[Array, "3"]
             Acceleration in ``au / day^2``.
         """
+        return self._evaluate_prepared(state, self._prepare(tdb_jd1, tdb_jd2))
+
+    def _prepare(self, tdb_jd1, tdb_jd2):
+        """Return solar ``BCRS`` position and velocity at one ``TDB`` epoch."""
+        return self.sun._bcrs_pv_jd(tdb_jd1, tdb_jd2)
+
+    def _evaluate_prepared(self, state, background):
         A1, A2, A3 = self.params[..., 0], self.params[..., 1], self.params[..., 2]
-        sun_pos, sun_vel = self.sun._bcrs_pv_jd(tdb_jd1, tdb_jd2)
+        sun_pos, sun_vel = background
         pos, vel = state
-        return compute_rtn_distance_law_non_grav_acceleration(pos, vel, sun_pos, sun_vel, A1, A2, A3, self.alpha,
-                                                              self.r0, self.m, self.n, self.k, self.sun.gm)
+        return compute_rtn_distance_law_non_grav_acceleration(
+            pos, vel, sun_pos, sun_vel, A1, A2, A3, self.alpha, self.r0, self.m, self.n, self.k, self.sun.gm
+        )
 
     @property
     def shape(self):
@@ -227,11 +236,15 @@ class CometOutgassingEffect(RTNDistanceLawNonGravEffect):
     def __call__(self, tdb_jd1: Float[Array, ""], tdb_jd2: Float[Array, ""], state: Tuple[Float[Array, "3"], Float[Array, "3"]],
                  args: Any = None) -> Float[Array, "3"]:
         """Evaluate the time-shifted outgassing acceleration in ``au / day^2``."""
+        return self._evaluate_prepared(state, self._prepare(tdb_jd1, tdb_jd2))
+
+    def _evaluate_prepared(self, state, background):
         A1, A2, A3, DT = self.params[..., 0], self.params[..., 1], self.params[..., 2], self.params[..., 3]
-        sun_pos, sun_vel = self.sun._bcrs_pv_jd(tdb_jd1, tdb_jd2)
+        sun_pos, sun_vel = background
         pos, vel = state
-        return compute_rtn_distance_law_non_grav_acceleration(pos, vel, sun_pos, sun_vel, A1, A2, A3, self.alpha,
-                                                              self.r0, self.m, self.n, self.k, self.sun.gm, DT)
+        return compute_rtn_distance_law_non_grav_acceleration(
+            pos, vel, sun_pos, sun_vel, A1, A2, A3, self.alpha, self.r0, self.m, self.n, self.k, self.sun.gm, DT
+        )
 
 
 class EmpiricalYarkovskyEffect(RTNDistanceLawNonGravEffect):

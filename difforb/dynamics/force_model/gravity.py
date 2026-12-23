@@ -3,7 +3,7 @@
 This module contains Newtonian point-mass gravity and the built-in point-mass ``PPN`` correction. All terms operate on ``BCRS`` Cartesian states and return accelerations in ``au / day^2``.
 """
 
-from typing import Any, List, Tuple
+from typing import List, Tuple
 
 import equinox as eqx
 import jax
@@ -13,7 +13,19 @@ from jaxtyping import Float
 
 from difforb.body.ephbody import EphemerisBody, EphemerisBodyBatch
 from difforb.core.constants import INV_C2
+from difforb.core.precision import F64Ops, PrecisionOps
 from difforb.dynamics.force_model.base import Force
+
+
+def _newtonian_terms(r_i, r_others, mu_others):
+    """Compute Newtonian acceleration together with relative-distance terms."""
+    ops = PrecisionOps.for_values(r_i, r_others, mu_others)
+    r_ij = ops.ensure(r_others) - ops.ensure(r_i)
+    r2_ij = ops.dot(r_ij, r_ij)
+    r_ij_inv = ops.rsqrt(r2_ij)
+    r_ij_inv3 = r_ij_inv * r_ij_inv * r_ij_inv
+    acc = (mu_others * r_ij_inv3) @ r_ij
+    return acc, r_ij, r_ij_inv, r_ij_inv3
 
 
 @jax.jit
@@ -35,11 +47,7 @@ def compute_newtonian_acceleration(r_i: Float[Array, "3"], r_others: Float[Array
     Float[Array, "3"]
         Total Newtonian acceleration in ``au / day^2``.
     """
-    r_ij = r_others - r_i
-    r2_ij = jnp.einsum("ij,ij->i", r_ij, r_ij)
-    r_ij_inv = jax.lax.rsqrt(r2_ij)
-    r_ij3_inv = r_ij_inv * r_ij_inv * r_ij_inv
-    return (mu_others * r_ij3_inv) @ r_ij
+    return _newtonian_terms(r_i, r_others, mu_others)[0]
 
 
 class NewtonianGravity(Force):
@@ -88,8 +96,9 @@ class NewtonianGravity(Force):
         """Return perturbing-body positions in ``BCRS`` at one ``TDB`` epoch, in ``au``."""
         if isinstance(self.bodies, EphemerisBodyBatch):
             return self.bodies.evaluate(tdb_jd1, tdb_jd2)
-        return jnp.stack([
-            body._bcrs_pos_jd(tdb_jd1, tdb_jd2) for body in self.bodies
+        ops = PrecisionOps.for_values(tdb_jd1, tdb_jd2)
+        return ops.stack([
+            ops.ensure(body._bcrs_pos_jd(tdb_jd1, tdb_jd2)) for body in self.bodies
         ])
 
     def _evaluate_prepared(self, state, pos_others):
@@ -132,6 +141,47 @@ def compute_planetary_potentials(r_others: Float[Array, "N 3"], mu_others: Float
     return phi_background
 
 
+def _compute_ppn_correction_f64(
+        r_ij: Float[Array, "N-1 3"],
+        r_ij_inv: Float[Array, "N-1"],
+        r_ij_inv3: Float[Array, "N-1"],
+        v_i: Float[Array, "3"],
+        v_others: Float[Array, "N-1 3"],
+        acc_others: Float[Array, "N-1 3"],
+        mu_others: Float[Array, "N-1"],
+        phi_others: Float[Array, "N-1"],
+) -> Float[Array, "3"]:
+    """Compute the ``O(c^-2)`` relativistic ``PPN`` correction in ``float64``."""
+    v_ij = v_others - v_i
+
+    term_B_per_j = -INV_C2 * phi_others
+    term_A_sum = jnp.dot(mu_others, r_ij_inv)
+    term_A_rel = -4.0 * INV_C2 * term_A_sum
+    v_i2 = jnp.dot(v_i, v_i)
+    v_j2 = jnp.einsum('ij,ij->i', v_others, v_others)
+
+    vi_dot_vj = v_others @ v_i
+    r_ij_dot_vj = jnp.einsum('ij,ij->i', r_ij, v_others)
+    r_ij_dot_a_j = jnp.einsum('ij,ij->i', r_ij, acc_others)
+
+    term_C = v_i2 * INV_C2
+    term_D = 2.0 * INV_C2 * v_j2
+    term_E = -4.0 * INV_C2 * vi_dot_vj
+
+    ratio_rv = r_ij_dot_vj * r_ij_inv
+    term_F = -1.5 * INV_C2 * (ratio_rv * ratio_rv)
+    term_G = 0.5 * INV_C2 * r_ij_dot_a_j
+
+    delta_bracket = term_A_rel + term_B_per_j + term_C + term_D + term_E + term_F + term_G
+
+    coeff_r = mu_others * delta_bracket * r_ij_inv3
+    r_ij_dot_vi = r_ij @ v_i
+    dot_product = -4.0 * r_ij_dot_vi + 3.0 * r_ij_dot_vj
+    coeff_v = -(INV_C2 * mu_others * r_ij_inv3 * dot_product)
+    coeff_a = 3.5 * INV_C2 * mu_others * r_ij_inv
+    return (coeff_r @ r_ij) + (coeff_v @ v_ij) + (coeff_a @ acc_others)
+
+
 @jax.jit
 def compute_ppn_acceleration(
         r_i: Float[Array, "3"],
@@ -164,55 +214,18 @@ def compute_ppn_acceleration(
     ----------
     1. Urban, S. E., & Seidelmann, P. K. (2012). Explanatory Supplement to the Astronomical Almanac. Sec. 8.3.1.
     """
-    # =================================================================
-    # 1. Pre-compute the relative state vectors.
-    # =================================================================
-    r_ij = r_others - r_i
-    v_ij = v_others - v_i
-    r2_ij = jnp.einsum('ij,ij->i', r_ij, r_ij)
-    r_ij_inv = jax.lax.rsqrt(r2_ij)
-    r_ij_inv2 = r_ij_inv * r_ij_inv
-    r_ij_inv3 = r_ij_inv2 * r_ij_inv
-
-    # =================================================================
-    # 2. Build term B from the potentials between perturbing bodies.
-    # =================================================================
-    term_B_per_j = -INV_C2 * phi_others
-
-    # =================================================================
-    # 3. Build the scalar terms (C, D, E, F, G).
-    # =================================================================
-
-    term_A_sum = jnp.dot(mu_others, r_ij_inv)
-    term_A_const = 1.0 - 4.0 * INV_C2 * term_A_sum
-    v_i2 = jnp.dot(v_i, v_i)
-    v_j2 = jnp.einsum('ij,ij->i', v_others, v_others)
-
-    vi_dot_vj = v_others @ v_i
-    r_ij_dot_vj = jnp.einsum('ij,ij->i', r_ij, v_others)
-    r_ij_dot_a_j = jnp.einsum('ij,ij->i', r_ij, acc_others)
-
-    term_C = v_i2 * INV_C2
-    term_D = 2.0 * INV_C2 * v_j2
-    term_E = -4.0 * INV_C2 * vi_dot_vj
-
-    ratio_rv = r_ij_dot_vj * r_ij_inv
-    term_F = -1.5 * INV_C2 * (ratio_rv * ratio_rv)
-    term_G = 0.5 * INV_C2 * r_ij_dot_a_j
-
-    bracket = term_A_const + term_B_per_j + term_C + term_D + term_E + term_F + term_G
-
-    # =================================================================
-    # 4. Assemble: linear combinations of vectors.
-    # =================================================================
-
-    coeff_r = mu_others * bracket * r_ij_inv3
-    r_ij_dot_vi = r_ij @ v_i
-    dot_product = -4.0 * r_ij_dot_vi + 3.0 * r_ij_dot_vj
-    coeff_v = -(INV_C2 * mu_others * r_ij_inv3 * dot_product)
-    coeff_a = 3.5 * INV_C2 * mu_others * r_ij_inv
-    acc = (coeff_r @ r_ij) + (coeff_v @ v_ij) + (coeff_a @ acc_others)
-    return acc
+    acc_newton, r_ij, r_ij_inv, r_ij_inv3 = _newtonian_terms(r_i, r_others, mu_others)
+    acc_rel = _compute_ppn_correction_f64(
+        F64Ops.ensure(r_ij),
+        F64Ops.ensure(r_ij_inv),
+        F64Ops.ensure(r_ij_inv3),
+        F64Ops.ensure(v_i),
+        F64Ops.ensure(v_others),
+        F64Ops.ensure(acc_others),
+        F64Ops.ensure(mu_others),
+        F64Ops.ensure(phi_others),
+    )
+    return acc_newton + acc_rel
 
 
 class PPNGravity(Force):
@@ -263,18 +276,23 @@ class PPNGravity(Force):
 
     def _prepare(self, tdb_jd1, tdb_jd2):
         """Return background ``BCRS`` states and potentials at one ``TDB`` epoch, independently of the integrated body."""
+        ops = PrecisionOps.for_values(tdb_jd1, tdb_jd2)
+        t1_f64, t2_f64 = F64Ops.ensure(tdb_jd1), F64Ops.ensure(tdb_jd2)
         if isinstance(self.bodies, EphemerisBodyBatch):
-            pos_others, vel_others, acc_others = self.bodies.evaluate(
-                tdb_jd1, tdb_jd2, derivatives=True,
-            )
+            if ops.is_d64:
+                pos_others = self.bodies.evaluate(tdb_jd1, tdb_jd2, derivatives=False)
+                _, vel_others, acc_others = self.bodies.evaluate(t1_f64, t2_f64, derivatives=True)
+            else:
+                pos_others, vel_others, acc_others = self.bodies.evaluate(tdb_jd1, tdb_jd2, derivatives=True)
         else:
-            pva = [
-                body._bcrs_pva_jd(tdb_jd1, tdb_jd2) for body in self.bodies
-            ]
-            pos_others = jnp.stack([values[0] for values in pva])
-            vel_others = jnp.stack([values[1] for values in pva])
-            acc_others = jnp.stack([values[2] for values in pva])
-        phi_planetary = compute_planetary_potentials(pos_others, self.gms)
+            pva_f64 = [body._bcrs_pva_jd(t1_f64, t2_f64) for body in self.bodies]
+            pos_others = (
+                ops.stack([ops.ensure(body._bcrs_pos_jd(tdb_jd1, tdb_jd2)) for body in self.bodies])
+                if ops.is_d64 else jnp.stack([values[0] for values in pva_f64])
+            )
+            vel_others = jnp.stack([values[1] for values in pva_f64])
+            acc_others = jnp.stack([values[2] for values in pva_f64])
+        phi_planetary = compute_planetary_potentials(F64Ops.ensure(pos_others), self.gms)
         return pos_others, vel_others, acc_others, phi_planetary
 
     def _evaluate_prepared(self, state, background):
