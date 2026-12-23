@@ -10,7 +10,6 @@ if TYPE_CHECKING:
         GaussRadauIntegrator,
         GaussRadauStepSizeController,
     )
-    from difforb.integrator.runge_kutta import RungeKuttaIntegrator
 
 _EXPORTS = {
     "BiDirectionalInterpolator": ("difforb.integrator.base", "BiDirectionalInterpolator"),
@@ -18,7 +17,6 @@ _EXPORTS = {
     "GaussRadauIntegrator": ("difforb.integrator.gauss_radau", "GaussRadauIntegrator"),
     "GaussRadauStepSizeController": ("difforb.integrator.gauss_radau", "GaussRadauStepSizeController"),
     "NumericalIntegrator": ("difforb.integrator.base", "NumericalIntegrator"),
-    "RungeKuttaIntegrator": ("difforb.integrator.runge_kutta", "RungeKuttaIntegrator"),
 }
 
 __all__ = sorted(_EXPORTS)

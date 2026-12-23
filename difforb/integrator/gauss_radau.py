@@ -30,7 +30,7 @@ from jax import Array
 from jax.typing import ArrayLike
 
 from difforb.core.precision import PrecisionName, PrecisionOps
-from difforb.core.validate import coerce_scalar_float, coerce_scalar_int
+from difforb.core.validate import coerce_optional_scalar_float, coerce_scalar_float, coerce_scalar_int
 from difforb.dynamics.force_model import ForceModel
 from difforb.integrator.base import NumericalIntegrator
 from difforb.integrator.gauss_radau_tables import GaussRadauTable
@@ -861,7 +861,7 @@ class GaussRadauIntegrator(NumericalIntegrator):
     def __init__(
             self,
             order: int = 15,
-            tol: float = 1e-9,
+            tol: float | None = None,
             max_steps: int = 2048,
             *,
             precision: PrecisionName = "f64",
@@ -871,8 +871,12 @@ class GaussRadauIntegrator(NumericalIntegrator):
             min_step: float = 0.0,
     ) -> None:
         order = GaussRadauTable.validate_order(coerce_scalar_int("order", order))
-        precision = PrecisionOps.from_name(precision).name
-        tol = coerce_scalar_float("tol", tol)
+        ops = PrecisionOps.from_name(precision)
+        precision = ops.name
+        tol_val = coerce_optional_scalar_float("tol", tol)
+        # Default tolerance scales with working precision so d64 propagation
+        # does not silently run with an f64 step-size tolerance.
+        tol = (1.0e-16 if ops.is_d64 else 1.0e-12) if tol_val is None else tol_val
         max_steps = coerce_scalar_int("max_steps", max_steps)
         initial_step = coerce_scalar_float("initial_step", initial_step)
         adaptive_mode = coerce_scalar_int("adaptive_mode", adaptive_mode)

@@ -10,7 +10,7 @@ backward dense trajectories into :class:`BiDirectionalInterpolator`.
 from __future__ import annotations
 
 from abc import abstractmethod
-from typing import Any, Optional, Tuple
+from typing import Any, Tuple
 
 import equinox as eqx
 import jax
@@ -26,7 +26,7 @@ jax.config.update("jax_enable_x64", True)
 
 
 def _interp_ops(interp: "BiDirectionalInterpolator") -> type[PrecisionOps]:
-    return PrecisionOps.from_name(getattr(interp.sol_fwd, "precision", "f64"))
+    return PrecisionOps.from_name(interp.precision)
 
 
 def is_covered_single(interp: "BiDirectionalInterpolator", jd1: Any, jd2: Any) -> Bool[Array, ""]:
@@ -100,6 +100,11 @@ class BiDirectionalInterpolator(BatchableObject):
         return self.evaluate(jd1, jd2, grid)
 
     @property
+    def precision(self) -> str:
+        """Arithmetic precision of the stored dense trajectory (``"f64"`` or ``"d64"``)."""
+        return self.sol_fwd.precision
+
+    @property
     def shape(self):
         """Batch shape of the interpolator."""
         return self.t0_jd1.shape
@@ -135,11 +140,6 @@ class NumericalIntegrator(eqx.Module):
             relation = "> 0"
         if not is_valid:
             raise ValueError(f"{name} must be {relation}.")
-
-    @classmethod
-    def _validate_optional_positive(cls, name: str, value: Optional[float]) -> None:
-        if value is not None:
-            cls._validate_scalar_option(name, value, allow_zero=False)
 
     @abstractmethod
     def _solve_core(

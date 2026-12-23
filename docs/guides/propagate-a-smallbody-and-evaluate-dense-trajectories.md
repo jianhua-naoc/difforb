@@ -60,8 +60,7 @@ print(integrator)
 ```
 
 This path uses the standard major-body background and the default 15th-order `GaussRadauIntegrator` integrator. Use
-`GaussRadauIntegrator(order=19, tol=1e-16, precision="d64")` for double-double precision, or `RungeKuttaIntegrator(method="DOPRI8")` /
-`RungeKuttaIntegrator(method="DOPRI5")` for explicit Runge-Kutta methods.
+`GaussRadauIntegrator(order=19, tol=1e-16, precision="d64")` when you need double-double precision.
 
 ## 3. Propagate the orbit
 
@@ -188,8 +187,7 @@ assert table.astrometric_ra.devices() == {device}
 - `body.trajectory` is `None` until you call `propagate(...)`.
 - `body.state(...)` fails if the query epoch is outside the solved interval.
 - `trajectory.evaluate(...)` takes split Julian date parts, not a `Time` object.
-- `GaussRadauIntegrator` takes a single tolerance `tol`, while `RungeKuttaIntegrator` accepts `rtol` and `atol` (with `tol` as a shorthand
-  that fills missing `rtol`/`atol`).
+- When `tol` is omitted, `GaussRadauIntegrator` defaults to `1e-12` for `precision="f64"` and `1e-16` for `precision="d64"`.
 
 ## Next Steps
 

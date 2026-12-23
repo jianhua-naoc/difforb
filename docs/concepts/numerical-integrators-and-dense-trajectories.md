@@ -11,14 +11,13 @@ Position is in `au`. Velocity is in `au / day`. Acceleration is in `au / day^2`.
 
 ## Supported Integrators
 
-DiffOrb defines an abstract `NumericalIntegrator` base class with two concrete integrator families:
+DiffOrb defines an abstract `NumericalIntegrator` base class with one built-in integrator family:
 
 - `GaussRadauIntegrator`, a parameterized-order, multi-precision adaptive Gauss-Radau integrator (`order=15` is the classic
   IAS15 scheme; higher odd orders such as `19`, `23`, `27` pair naturally with double-double `precision="d64"`).[^rein-spiegel]
-- `RungeKuttaIntegrator`, explicit adaptive Dormand-Prince solvers (`DOPRI8` and `DOPRI5`) backed by `diffrax`.[^diffrax]
 
-The integrator and precision choice changes numerical error, step count, and run time. It does not change the meaning of
-the propagated state.
+The integrator order, tolerance, and precision choice change numerical error, step count, and run time. They do not change
+the meaning of the propagated state.
 
 ## Dense Trajectories
 
@@ -58,4 +57,3 @@ observables. It supplies the trajectory used by those layers.
 [^rein-spiegel]: Rein, H., & Spiegel, D. S. (2015). *IAS15: A fast, adaptive, high-order integrator for gravitational
 dynamics, accurate to machine precision over a billion orbits*. Monthly Notices of the Royal Astronomical Society,
 446(2), 1424-1437. <https://doi.org/10.1093/mnras/stu2164>
-[^diffrax]: Diffrax documentation, *ODE solvers*. <https://docs.kidger.site/diffrax/api/solvers/ode_solvers/>

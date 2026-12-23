@@ -138,7 +138,7 @@
     <rect class="module-shell" x="632" y="415" width="336" height="65" rx="7" />
     <rect class="module-blue" x="670" y="432" width="260" height="31" rx="5" />
     <text class="module-title" x="800" y="454" text-anchor="middle">integrator/</text>
-    <text class="module-subtitle" x="800" y="475" text-anchor="middle">diffrax DOPRI and IAS15 propagation</text>
+    <text class="module-subtitle" x="800" y="475" text-anchor="middle">Gauss-Radau (f64 / d64) propagation</text>
     <rect class="badge" x="937" y="436" width="56" height="20" rx="4" />
     <text class="badge-text" x="965" y="450" text-anchor="middle">dense</text>
 

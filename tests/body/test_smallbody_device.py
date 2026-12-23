@@ -20,7 +20,7 @@ from difforb.dynamics.force_model import (
     EarthJ2Perturbation, Force, ForceModel, NewtonianGravity, PPNGravity,
     RTNDistanceLawNonGravEffect, SolarJ2Perturbation,
 )
-from difforb.integrator import GaussRadauIntegrator, RungeKuttaIntegrator
+from difforb.integrator import GaussRadauIntegrator
 from difforb.spk.spk import Ephemeris
 
 
@@ -74,8 +74,6 @@ def inputs():
     "integrator",
     [
         GaussRadauIntegrator(tol=1e-11, initial_step=0.1, max_steps=64),
-        RungeKuttaIntegrator(method="DOPRI5", tol=1e-11, initial_step=0.1, max_steps=64),
-        RungeKuttaIntegrator(method="DOPRI8", tol=1e-11, initial_step=0.1, max_steps=64),
     ],
 )
 def test_placement_and_forward_differentiation(inputs, device, integrator):

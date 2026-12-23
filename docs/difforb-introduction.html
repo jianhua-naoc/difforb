@@ -979,7 +979,7 @@ g(r) = alpha * (r/r0)^(-m) * (1 + (r/r0)^n)^(-k)</div>
           <div class="block">
             <h3>Integrator contract</h3>
             <ul>
-              <li>Exposed methods include <span class="mono">DOPRI5</span>, <span class="mono">DOPRI8</span>, and <span class="mono">IAS15</span>.</li>
+              <li>Built-in <span class="mono">GaussRadauIntegrator</span> supports arbitrary odd orders (default 15th-order IAS15) in <span class="mono">f64</span> and <span class="mono">d64</span> precision.</li>
               <li>Dense output supports many state evaluations inside one integration interval.</li>
               <li>Light-time correction and ephemeris generation query the dense trajectory instead of reintegrating.</li>
             </ul>
