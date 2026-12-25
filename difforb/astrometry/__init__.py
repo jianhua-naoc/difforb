@@ -6,8 +6,10 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from difforb.astrometry.data import ObservationData
     from difforb.astrometry.debias import (
+        CompositeDebiasPolicy,
         EgglDebiasPolicy,
         NoDebiasPolicy,
+        ObservatoryDebiasPolicy,
     )
     from difforb.astrometry.io import load_local_observations, load_online_observations
     from difforb.astrometry.reduction.photocenter import PhotocenterCorrection
@@ -22,10 +24,12 @@ if TYPE_CHECKING:
 _EXPORTS = {
     "ADESWeightPolicy": ("difforb.astrometry.weight", "ADESWeightPolicy"),
     "CometWeightPolicy": ("difforb.astrometry.weight", "CometWeightPolicy"),
+    "CompositeDebiasPolicy": ("difforb.astrometry.debias", "CompositeDebiasPolicy"),
     "EgglDebiasPolicy": ("difforb.astrometry.debias", "EgglDebiasPolicy"),
     "InteractiveWeightPolicy": ("difforb.astrometry.weight", "InteractiveWeightPolicy"),
     "NoDebiasPolicy": ("difforb.astrometry.debias", "NoDebiasPolicy"),
     "ObservationData": ("difforb.astrometry.data", "ObservationData"),
+    "ObservatoryDebiasPolicy": ("difforb.astrometry.debias", "ObservatoryDebiasPolicy"),
     "PhotocenterCorrection": ("difforb.astrometry.reduction.photocenter", "PhotocenterCorrection"),
     "UnitWeightPolicy": ("difforb.astrometry.weight", "UnitWeightPolicy"),
     "VFCC17WeightPolicy": ("difforb.astrometry.weight", "VFCC17WeightPolicy"),

@@ -58,6 +58,7 @@ namespaces = true
 "difforb.data" = [
     "README.md",
     "manifest.toml",
+    "observatory_debias.json",
     "weights_general.csv",
     "weights_ccd.csv",
     "dtdb_series/*.npy",

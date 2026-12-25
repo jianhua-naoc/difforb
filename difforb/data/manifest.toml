@@ -52,6 +52,13 @@ members = [
     { member = "tiles.dat", path = "debias_2018/tiles.dat" },
 ]
 
+[datasets.observatory-debias]
+title = "Observatory-level optical astrometric debias table"
+files = ["observatory_debias.json"]
+installable = false
+license = "Bundled with DiffOrb under Apache-2.0."
+instructions = "This DiffOrb-maintained table is bundled with the package. To override it, place observatory_debias.json under the DiffOrb data directory or pass an explicit filepath to ObservatoryDebiasPolicy."
+
 [datasets.weights]
 title = "Astrometric weighting rule tables"
 files = ["weights_general.csv", "weights_ccd.csv"]
