@@ -5,13 +5,13 @@ import pytest
 
 from difforb.core.constants import J2000, JULIAN_CENTURY
 from difforb.core.earth_rotation.data import SHORT_TERM_END, SHORT_TERM_START
-from difforb.core.earth_rotation.iau import (
-    iau_bias_precession_nutation_matrix_single,
-    iau_cio_locator_single,
-    iau_cip_xyz_single,
-    iau_mean_obliquity_single,
-    iau_nutation_matrix_single,
-    iau_precession_bias_matrix_single,
+from difforb.core.earth_rotation.pn06a import (
+    pn06a_bias_precession_nutation_matrix_single,
+    pn06a_cio_locator_single,
+    pn06a_cip_xyz_single,
+    pn06a_mean_obliquity_single,
+    pn06a_nutation_matrix_single,
+    pn06a_precession_bias_matrix_single,
 )
 from difforb.core.earth_rotation.unified import (
     bias_precession_nutation_matrix_single,
@@ -35,14 +35,14 @@ from difforb.core.earth_rotation.vondrak import (
 )
 from difforb.utils import R3_single, arcsec_to_rad
 from tests.assertions import assert_allclose
-from tests.earth_rotation.test_iau import TT_JD_CASES
+from tests.earth_rotation.test_pn06a import TT_JD_CASES
 
 jax.config.update("jax_enable_x64", True)
 
 UNIFIED_ROUTING_CASES = [
-    (0.0, "short-term interior", "iau"),
-    (SHORT_TERM_START, "short-term start boundary", "iau"),
-    (SHORT_TERM_END, "short-term end boundary", "iau"),
+    (0.0, "short-term interior", "pn06a"),
+    (SHORT_TERM_START, "short-term start boundary", "pn06a"),
+    (SHORT_TERM_END, "short-term end boundary", "pn06a"),
     (SHORT_TERM_START - 1.0, "before short-term range", "vondrak"),
     (SHORT_TERM_END + 1.0, "after short-term range", "vondrak"),
 ]
@@ -100,8 +100,8 @@ def _assemble_cirs_to_gcrs_matrix(x, y, z, s):
 @pytest.mark.parametrize("t, label, branch", UNIFIED_ROUTING_CASES)
 def test_mean_obliquity_single_routes_to_expected_model(t, label, branch):
     actual = mean_obliquity_single(t)
-    if branch == "iau":
-        expected = iau_mean_obliquity_single(t)
+    if branch == "pn06a":
+        expected = pn06a_mean_obliquity_single(t)
     else:
         expected = vondrak_mean_obliquity_single(t)
 
@@ -129,8 +129,8 @@ def test_cip_xyz_single_routes_to_expected_model(t, label, branch):
     cor_delta_longitude = 0.0
 
     actual_x, actual_y, actual_z = cip_xyz_single(t, cor_delta_obliquity, cor_delta_longitude)
-    if branch == "iau":
-        expected_x, expected_y, expected_z = iau_cip_xyz_single(t, cor_delta_obliquity, cor_delta_longitude)
+    if branch == "pn06a":
+        expected_x, expected_y, expected_z = pn06a_cip_xyz_single(t, cor_delta_obliquity, cor_delta_longitude)
     else:
         expected_x, expected_y, expected_z = vondrak_cip_xyz_single(t)
 
@@ -159,9 +159,9 @@ def test_cio_locator_single_routes_to_expected_model(t, label, branch):
     cor_delta_obliquity = 0.0
     cor_delta_longitude = 0.0
 
-    if branch == "iau":
-        x, y, _ = iau_cip_xyz_single(t, cor_delta_obliquity, cor_delta_longitude)
-        expected = iau_cio_locator_single(t, x, y)
+    if branch == "pn06a":
+        x, y, _ = pn06a_cip_xyz_single(t, cor_delta_obliquity, cor_delta_longitude)
+        expected = pn06a_cio_locator_single(t, x, y)
     else:
         x, y, _ = vondrak_cip_xyz_single(t)
         expected = vondrak_cio_locator_single(t)
@@ -188,8 +188,8 @@ def test_cio_locator_single_routes_to_expected_model(t, label, branch):
 @pytest.mark.parametrize("t, label, branch", UNIFIED_ROUTING_CASES)
 def test_precession_bias_matrix_single_routes_to_expected_model(t, label, branch):
     actual = precession_bias_matrix_single(t)
-    if branch == "iau":
-        expected = iau_precession_bias_matrix_single(t)
+    if branch == "pn06a":
+        expected = pn06a_precession_bias_matrix_single(t)
     else:
         expected = vondrak_precession_bias_matrix_single(t)
 
@@ -214,8 +214,8 @@ def test_precession_bias_matrix_single_routes_to_expected_model(t, label, branch
 @pytest.mark.parametrize("t, label, branch", UNIFIED_ROUTING_CASES)
 def test_nutation_matrix_single_routes_to_expected_model(t, label, branch):
     actual = nutation_matrix_single(t)
-    if branch == "iau":
-        expected = iau_nutation_matrix_single(t)
+    if branch == "pn06a":
+        expected = pn06a_nutation_matrix_single(t)
     else:
         expected = jnp.eye(3)
 
@@ -240,8 +240,8 @@ def test_nutation_matrix_single_routes_to_expected_model(t, label, branch):
 @pytest.mark.parametrize("t, label, branch", UNIFIED_ROUTING_CASES)
 def test_bias_precession_nutation_matrix_single_routes_to_expected_model(t, label, branch):
     actual = bias_precession_nutation_matrix_single(t)
-    if branch == "iau":
-        expected = iau_bias_precession_nutation_matrix_single(t)
+    if branch == "pn06a":
+        expected = pn06a_bias_precession_nutation_matrix_single(t)
     else:
         expected = vondrak_precession_bias_matrix_single(t)
 
@@ -269,9 +269,9 @@ def test_gcrs_to_cirs_matrix_single_routes_to_expected_model(t, label, branch):
     cor_delta_longitude = 0.0
 
     actual = gcrs_to_cirs_matrix_single(t, cor_delta_obliquity, cor_delta_longitude)
-    if branch == "iau":
-        x, y, z = iau_cip_xyz_single(t, cor_delta_obliquity, cor_delta_longitude)
-        s = iau_cio_locator_single(t, x, y)
+    if branch == "pn06a":
+        x, y, z = pn06a_cip_xyz_single(t, cor_delta_obliquity, cor_delta_longitude)
+        s = pn06a_cio_locator_single(t, x, y)
     else:
         x, y, z = vondrak_cip_xyz_single(t)
         s = vondrak_cio_locator_single(t)
@@ -301,9 +301,9 @@ def test_cirs_to_gcrs_matrix_single_routes_to_expected_model(t, label, branch):
     cor_delta_longitude = 0.0
 
     actual = cirs_to_gcrs_matrix_single(t, cor_delta_obliquity, cor_delta_longitude)
-    if branch == "iau":
-        x, y, z = iau_cip_xyz_single(t, cor_delta_obliquity, cor_delta_longitude)
-        s = iau_cio_locator_single(t, x, y)
+    if branch == "pn06a":
+        x, y, z = pn06a_cip_xyz_single(t, cor_delta_obliquity, cor_delta_longitude)
+        s = pn06a_cio_locator_single(t, x, y)
     else:
         x, y, z = vondrak_cip_xyz_single(t)
         s = vondrak_cio_locator_single(t)

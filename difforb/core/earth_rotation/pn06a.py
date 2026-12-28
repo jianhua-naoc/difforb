@@ -1,8 +1,12 @@
-"""IAU precession, nutation, and ``CIO``/``CIP`` kernels.
+"""IAU 2006/2000A precession, nutation, and ``CIO``/``CIP`` kernels.
 
 This module provides scalar building blocks for the IAU 2006 precession model, the IAU 2000A nutation series, and derived Earth-rotation quantities such as the Celestial Intermediate Pole (``CIP``) coordinates, the Celestial Intermediate Origin (``CIO``) locator, and several equinox-based rotation matrices.
 
 All time arguments are Julian centuries since J2000 in ``TT``. Coefficient tables and pretabulated series multipliers are imported from :mod:`difforb.core.earth_rotation.data`. These routines are single-epoch kernels that can be wrapped by higher-level batch dispatch code in the surrounding Earth-rotation package.
+
+Notes
+-----
+Parts of this module use routines and computations derived from software provided by IAU SOFA under license (fundamental-argument, nutation, and CIO locator conventions), re-implemented in JAX with vectorized series tables and renamed ``pn06a_*`` routines. This module does not itself constitute software provided by and/or endorsed by SOFA; see ``NOTICE`` for full terms.
 """
 import jax
 from jaxtyping import Float
@@ -14,7 +18,7 @@ from difforb.core.earth_rotation.data import *
 jax.config.update("jax_enable_x64", True)
 
 
-def iau_precession_angles_single(t: Float[Array, ""]) -> Tuple[
+def pn06a_precession_angles_single(t: Float[Array, ""]) -> Tuple[
     Float[Array, ""], Float[Array, ""], Float[Array, ""], Float[Array, ""]]:
     """
     Compute the IAU 2006 Fukushima-Williams bias-precession angles.
@@ -39,7 +43,7 @@ def iau_precession_angles_single(t: Float[Array, ""]) -> Tuple[
             -46.811016 + (0.0511268 + (0.00053289 + (-0.000000440 + (-0.0000000176) * t) * t) * t) * t) * t)
     psi_bar = (-0.041775 + (
             5038.481484 + (1.5584175 + (-0.00018522 + (-0.000026452 + (-0.0000000148) * t) * t) * t) * t) * t)
-    epsilon_a = iau_mean_obliquity_single(t)
+    epsilon_a = pn06a_mean_obliquity_single(t)
     return arcsec_to_rad(gamma_bar), arcsec_to_rad(phi_bar), arcsec_to_rad(psi_bar), epsilon_a
 
 
@@ -313,7 +317,7 @@ def delta_longitude_single(t: Float[Array, ""], sin_phi_l: Float[Array, "678"], 
     return delta_rad
 
 
-def iau_mean_obliquity_single(t: Float[Array, ""]) -> Float[Array, ""]:
+def pn06a_mean_obliquity_single(t: Float[Array, ""]) -> Float[Array, ""]:
     """
     Compute the IAU 2006 mean obliquity of the ecliptic.
 
@@ -337,7 +341,7 @@ def iau_mean_obliquity_single(t: Float[Array, ""]) -> Float[Array, ""]:
     return arcsec_to_rad(obl_arcsec)
 
 
-def iau_cip_xyz_single(t: Float[Array, ""], cor_delta_obliquity: Float[Array, ""],
+def pn06a_cip_xyz_single(t: Float[Array, ""], cor_delta_obliquity: Float[Array, ""],
                        cor_delta_longitude: Float[Array, ""]) -> Tuple[
     Float[Array, ""], Float[Array, ""], Float[Array, ""]]:
     """
@@ -366,7 +370,7 @@ def iau_cip_xyz_single(t: Float[Array, ""], cor_delta_obliquity: Float[Array, ""
     1. Urban, S. E., & Seidelmann, P. K. (2012). Explanatory Supplement to the Astronomical Almanac. Eq.7.76.
     """
     # Evaluate the precession-bias angles and the nutation angles, then map them onto the CIP unit vector.
-    gamma_bar, phi_bar, psi_bar, epsilon_a = iau_precession_angles_single(t)
+    gamma_bar, phi_bar, psi_bar, epsilon_a = pn06a_precession_angles_single(t)
     sin_phi_l, cos_phi_l, sin_phi_p, cos_phi_p = sin_cos_phi_single(t)
     delta_epsilon = delta_obliquity_single(t, sin_phi_l, cos_phi_l, sin_phi_p, cos_phi_p) + cor_delta_obliquity
     delta_psi = delta_longitude_single(t, sin_phi_l, cos_phi_l, sin_phi_p, cos_phi_p) + cor_delta_longitude
@@ -386,7 +390,7 @@ def iau_cip_xyz_single(t: Float[Array, ""], cor_delta_obliquity: Float[Array, ""
     return x, y, z
 
 
-def iau_cio_locator_single(t: Float[Array, ""], x: Float[Array, ""], y: Float[Array, ""]) -> Float[Array, ""]:
+def pn06a_cio_locator_single(t: Float[Array, ""], x: Float[Array, ""], y: Float[Array, ""]) -> Float[Array, ""]:
     """
     Compute the Celestial Intermediate Origin (``CIO``) locator ``s``.
 
@@ -427,7 +431,7 @@ def iau_cio_locator_single(t: Float[Array, ""], x: Float[Array, ""], y: Float[Ar
     return arcsec_to_rad(cio_loc_poly_part + cio_loc_nopoly_part) - x * y / 2.
 
 
-def iau_precession_bias_matrix_single(t: Float[Array, ""]) -> Float[Array, "3 3"]:
+def pn06a_precession_bias_matrix_single(t: Float[Array, ""]) -> Float[Array, "3 3"]:
     """
     Compute the IAU 2006 precession-bias rotation matrix from ``GCRS`` to the mean equator and equinox of date for equinox-based transformation.
 
@@ -447,11 +451,11 @@ def iau_precession_bias_matrix_single(t: Float[Array, ""]) -> Float[Array, "3 3"
     2. Kaplan, G. H. (2005). The IAU Resolutions on Astronomical Reference Systems, Time Scales, and Earth Rotation Models.
     Sec. 5.4.1.
     """
-    gamma_bar, phi_bar, psi_bar, epsilon_a = iau_precession_angles_single(t)
+    gamma_bar, phi_bar, psi_bar, epsilon_a = pn06a_precession_angles_single(t)
     return R1_single(-epsilon_a) @ R3_single(-psi_bar) @ R1_single(phi_bar) @ R3_single(gamma_bar)
 
 
-def iau_nutation_matrix_single(t: Float[Array, ""]) -> Float[Array, "3 3"]:
+def pn06a_nutation_matrix_single(t: Float[Array, ""]) -> Float[Array, "3 3"]:
     """
     Compute the IAU 2000A nutation matrix with IAU 2006 compatibility terms from the mean equator and equinox of date to the true equator and equinox of date for
     equinox-based transformation.
@@ -472,7 +476,7 @@ def iau_nutation_matrix_single(t: Float[Array, ""]) -> Float[Array, "3 3"]:
     2. Kaplan, G. H. (2005). The IAU Resolutions on Astronomical Reference Systems, Time Scales, and Earth Rotation Models. Eq.5.20-5.21.
     """
     sin_phi_l, cos_phi_l, sin_phi_p, cos_phi_p = sin_cos_phi_single(t)
-    epsilon_a = iau_mean_obliquity_single(t)
+    epsilon_a = pn06a_mean_obliquity_single(t)
     delta_epsilon = delta_obliquity_single(t, sin_phi_l, cos_phi_l, sin_phi_p, cos_phi_p)
     epsilon = epsilon_a + delta_epsilon
     delta_psi = delta_longitude_single(t, sin_phi_l, cos_phi_l, sin_phi_p, cos_phi_p)
@@ -489,7 +493,7 @@ def iau_nutation_matrix_single(t: Float[Array, ""]) -> Float[Array, "3 3"]:
                       ])
 
 
-def iau_bias_precession_nutation_matrix_single(t: Float[Array, ""]) -> Float[Array, "3 3"]:
+def pn06a_bias_precession_nutation_matrix_single(t: Float[Array, ""]) -> Float[Array, "3 3"]:
     """
     Compute the combined IAU 2006/2000A bias-precession-nutation matrix from ``GCRS`` to the true equator and equinox of date for equinox-based transformation.
 
@@ -505,13 +509,13 @@ def iau_bias_precession_nutation_matrix_single(t: Float[Array, ""]) -> Float[Arr
 
     Notes
     -----
-        This matrix is equal to ``iau_nutation_matrix_single(t) @ iau_precession_bias_matrix_single(t)``.
+        This matrix is equal to ``pn06a_nutation_matrix_single(t) @ pn06a_precession_bias_matrix_single(t)``.
 
     References
     ----------
     1. Urban, S. E., & Seidelmann, P. K. (2012). Explanatory Supplement to the Astronomical Almanac. Eq.7.67-7.68.
     """
-    gamma_bar, phi_bar, psi_bar, epsilon_a = iau_precession_angles_single(t)
+    gamma_bar, phi_bar, psi_bar, epsilon_a = pn06a_precession_angles_single(t)
     sin_phi_l, cos_phi_l, sin_phi_p, cos_phi_p = sin_cos_phi_single(t)
     delta_epsilon = delta_obliquity_single(t, sin_phi_l, cos_phi_l, sin_phi_p, cos_phi_p)
     delta_psi = delta_longitude_single(t, sin_phi_l, cos_phi_l, sin_phi_p, cos_phi_p)

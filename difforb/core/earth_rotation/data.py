@@ -1,6 +1,6 @@
 """Coefficient tables for Earth-rotation models.
 
-This module loads the constant series used by the IAU 2000/2006 short-term model and the Vondrak et al. (2011) long-term model. The arrays are shared by :mod:`difforb.core.earth_rotation.iau`, :mod:`difforb.core.earth_rotation.vondrak`, and :mod:`difforb.core.earth_rotation.unified`.
+This module loads the constant series used by the IAU 2000/2006 short-term model and the Vondrak et al. (2011) long-term model. The arrays are shared by :mod:`difforb.core.earth_rotation.pn06a`, :mod:`difforb.core.earth_rotation.vondrak`, and :mod:`difforb.core.earth_rotation.unified`.
 """
 
 import jax.numpy as jnp

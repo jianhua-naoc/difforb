@@ -1,6 +1,10 @@
 """Low-level ``TT`` / ``TDB`` transforms for ``time``.
 
 This module implements split-Julian-date transforms between ``TT`` and ``TDB``. It uses the Fairhead-Bretagnon geocentric series, the SOFA-style topocentric correction, and a fixed-point inversion for the reverse transform.
+
+Notes
+-----
+Parts of this module use routines and computations derived from software provided by IAU SOFA under license (topocentric correction, truncated fundamental arguments, and JPL-mass adjustment terms), re-implemented in JAX with a fixed-point inverse solver. This module does not itself constitute software provided by and/or endorsed by SOFA; see ``NOTICE`` for full terms.
 """
 
 from functools import partial

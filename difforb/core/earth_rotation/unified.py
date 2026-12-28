@@ -12,9 +12,9 @@ from typing import Tuple
 from difforb.core.constants import J2000
 from difforb.utils import R1_single, R2_single, R3_single, arcsec_to_rad
 from .data import SHORT_TERM_START, SHORT_TERM_END
-from difforb.core.earth_rotation.iau import iau_mean_obliquity_single, iau_cip_xyz_single, \
-    iau_cio_locator_single, iau_precession_bias_matrix_single, iau_nutation_matrix_single, \
-    iau_bias_precession_nutation_matrix_single
+from difforb.core.earth_rotation.pn06a import pn06a_mean_obliquity_single, pn06a_cip_xyz_single, \
+    pn06a_cio_locator_single, pn06a_precession_bias_matrix_single, pn06a_nutation_matrix_single, \
+    pn06a_bias_precession_nutation_matrix_single
 from difforb.core.earth_rotation.vondrak import vondrak_mean_obliquity_single, vondrak_cip_xyz_single, \
     vondrak_cio_locator_single, vondrak_precession_bias_matrix_single
 
@@ -49,7 +49,7 @@ def mean_obliquity_single(t: Float[Array, ""]) -> Float[Array, ""]:
     3. Vondrak, J., Capitaine, N., & Wallace, P. T. (2011). New precession expressions, valid for long time intervals. Eq.10.
     """
     is_short_term = (t >= SHORT_TERM_START) & (t <= SHORT_TERM_END)
-    return jnp.where(is_short_term, iau_mean_obliquity_single(t), vondrak_mean_obliquity_single(t))
+    return jnp.where(is_short_term, pn06a_mean_obliquity_single(t), vondrak_mean_obliquity_single(t))
 
 
 def cip_xyz_single(t: Float[Array, ""], cor_delta_obliquity: Float[Array, ""], cor_delta_longitude: Float[Array, ""]) -> \
@@ -79,7 +79,7 @@ def cip_xyz_single(t: Float[Array, ""], cor_delta_obliquity: Float[Array, ""], c
     2. Vondrak, J., Capitaine, N., & Wallace, P. T. (2011). New precession expressions, valid for long time intervals. Appendix A.4.
     """
     is_short_term = (t >= SHORT_TERM_START) & (t <= SHORT_TERM_END)
-    x_s, y_s, z_s = iau_cip_xyz_single(t, cor_delta_obliquity, cor_delta_longitude)
+    x_s, y_s, z_s = pn06a_cip_xyz_single(t, cor_delta_obliquity, cor_delta_longitude)
     x_l, y_l, z_l = vondrak_cip_xyz_single(t)
     return (jnp.where(is_short_term, x_s, x_l), jnp.where(is_short_term, y_s, y_l), jnp.where(is_short_term, z_s, z_l))
 
@@ -111,7 +111,7 @@ def cio_locator_single(t: Float[Array, ""], x: Float[Array, ""], y: Float[Array,
     3. Vondrak, J., Capitaine, N., & Wallace, P. T. (2011). New precession expressions, valid for long time intervals. Eq.26.
     """
     is_short_term = (t >= SHORT_TERM_START) & (t <= SHORT_TERM_END)
-    return jnp.where(is_short_term, iau_cio_locator_single(t, x, y), vondrak_cio_locator_single(t))
+    return jnp.where(is_short_term, pn06a_cio_locator_single(t, x, y), vondrak_cio_locator_single(t))
 
 
 # =========================================================================
@@ -215,7 +215,7 @@ def precession_bias_matrix_single(t: Float[Array, ""]) -> Float[Array, "3 3"]:
     3. Vondrak, J., Capitaine, N., & Wallace, P. T. (2011). New precession expressions, valid for long time intervals. Appendix A.4.
     """
     is_short_term = (t >= SHORT_TERM_START) & (t <= SHORT_TERM_END)
-    return jnp.where(is_short_term, iau_precession_bias_matrix_single(t), vondrak_precession_bias_matrix_single(t))
+    return jnp.where(is_short_term, pn06a_precession_bias_matrix_single(t), vondrak_precession_bias_matrix_single(t))
 
 
 def nutation_matrix_single(t: Float[Array, ""]) -> Float[Array, "3 3"]:
@@ -244,7 +244,7 @@ def nutation_matrix_single(t: Float[Array, ""]) -> Float[Array, "3 3"]:
         Eq.5.20-5.21.
     """
     is_short_term = (t >= SHORT_TERM_START) & (t <= SHORT_TERM_END)
-    return jnp.where(is_short_term, iau_nutation_matrix_single(t), jnp.eye(3))
+    return jnp.where(is_short_term, pn06a_nutation_matrix_single(t), jnp.eye(3))
 
 
 def bias_precession_nutation_matrix_single(t: Float[Array, ""]) -> Float[Array, "3 3"]:
@@ -271,7 +271,7 @@ def bias_precession_nutation_matrix_single(t: Float[Array, ""]) -> Float[Array, 
     2. Vondrak, J., Capitaine, N., & Wallace, P. T. (2011). New precession expressions, valid for long time intervals. Appendix A.4.
     """
     is_short_term = (t >= SHORT_TERM_START) & (t <= SHORT_TERM_END)
-    return jnp.where(is_short_term, iau_bias_precession_nutation_matrix_single(t),
+    return jnp.where(is_short_term, pn06a_bias_precession_nutation_matrix_single(t),
                      vondrak_precession_bias_matrix_single(t))
 
 

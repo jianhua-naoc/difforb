@@ -4,13 +4,13 @@ import jax
 import jax.numpy as jnp
 
 from difforb.core.constants import J2000, JULIAN_CENTURY
-from difforb.core.earth_rotation.iau import (
-    iau_bias_precession_nutation_matrix_single,
-    iau_cio_locator_single,
-    iau_cip_xyz_single,
-    iau_mean_obliquity_single,
-    iau_nutation_matrix_single,
-    iau_precession_bias_matrix_single,
+from difforb.core.earth_rotation.pn06a import (
+    pn06a_bias_precession_nutation_matrix_single,
+    pn06a_cio_locator_single,
+    pn06a_cip_xyz_single,
+    pn06a_mean_obliquity_single,
+    pn06a_nutation_matrix_single,
+    pn06a_precession_bias_matrix_single,
 )
 from tests.assertions import assert_allclose
 
@@ -27,15 +27,15 @@ TT_JD_CASES = [
 
 
 @pytest.mark.parametrize("tt_jd1, tt_jd2, label", TT_JD_CASES)
-def test_iau_mean_obliquity_single_against_erfa(tt_jd1, tt_jd2, label):
+def test_pn06a_mean_obliquity_single_against_erfa(tt_jd1, tt_jd2, label):
     t = ((tt_jd1 - J2000) + tt_jd2) / JULIAN_CENTURY
 
-    actual = iau_mean_obliquity_single(t)
+    actual = pn06a_mean_obliquity_single(t)
     expected = erfa.obl06(tt_jd1, tt_jd2)
     diff_rad = actual - expected
 
     print(
-        "[iau_mean_obliquity_single] "
+        "[pn06a_mean_obliquity_single] "
         f"label={label:<22} "
         f"diff={float(diff_rad):+.12e} rad"
     )
@@ -50,10 +50,10 @@ def test_iau_mean_obliquity_single_against_erfa(tt_jd1, tt_jd2, label):
 
 
 @pytest.mark.parametrize("tt_jd1, tt_jd2, label", TT_JD_CASES)
-def test_iau_cip_xyz_single_against_erfa(tt_jd1, tt_jd2, label):
+def test_pn06a_cip_xyz_single_against_erfa(tt_jd1, tt_jd2, label):
     t = ((tt_jd1 - J2000) + tt_jd2) / JULIAN_CENTURY
 
-    actual_x, actual_y, actual_z = iau_cip_xyz_single(t, 0.0, 0.0)
+    actual_x, actual_y, actual_z = pn06a_cip_xyz_single(t, 0.0, 0.0)
     expected_x, expected_y, _ = erfa.xys06a(tt_jd1, tt_jd2)
     expected_z = jnp.sqrt(1.0 - expected_x * expected_x - expected_y * expected_y)
 
@@ -62,7 +62,7 @@ def test_iau_cip_xyz_single_against_erfa(tt_jd1, tt_jd2, label):
     diff_z = actual_z - expected_z
 
     print(
-        "[iau_cip_xyz_single] "
+        "[pn06a_cip_xyz_single] "
         f"label={label:<22} "
         f"dx={float(diff_x_rad):+.12e} rad "
         f"dy={float(diff_y_rad):+.12e} rad "
@@ -75,15 +75,15 @@ def test_iau_cip_xyz_single_against_erfa(tt_jd1, tt_jd2, label):
 
 
 @pytest.mark.parametrize("tt_jd1, tt_jd2, label", TT_JD_CASES)
-def test_iau_cio_locator_single_against_erfa(tt_jd1, tt_jd2, label):
+def test_pn06a_cio_locator_single_against_erfa(tt_jd1, tt_jd2, label):
     t = ((tt_jd1 - J2000) + tt_jd2) / JULIAN_CENTURY
 
     expected_x, expected_y, expected_s = erfa.xys06a(tt_jd1, tt_jd2)
-    actual_s = iau_cio_locator_single(t, expected_x, expected_y)
+    actual_s = pn06a_cio_locator_single(t, expected_x, expected_y)
     diff_rad = actual_s - expected_s
 
     print(
-        "[iau_cio_locator_single] "
+        "[pn06a_cio_locator_single] "
         f"label={label:<22} "
         f"diff={float(diff_rad):+.12e} rad"
     )
@@ -98,15 +98,15 @@ def test_iau_cio_locator_single_against_erfa(tt_jd1, tt_jd2, label):
 
 
 @pytest.mark.parametrize("tt_jd1, tt_jd2, label", TT_JD_CASES)
-def test_iau_precession_bias_matrix_single_against_erfa(tt_jd1, tt_jd2, label):
+def test_pn06a_precession_bias_matrix_single_against_erfa(tt_jd1, tt_jd2, label):
     t = ((tt_jd1 - J2000) + tt_jd2) / JULIAN_CENTURY
 
-    actual = iau_precession_bias_matrix_single(t)
+    actual = pn06a_precession_bias_matrix_single(t)
     expected = jnp.asarray(erfa.pmat06(tt_jd1, tt_jd2))
     max_abs_diff = jnp.max(jnp.abs(actual - expected))
 
     print(
-        "[iau_precession_bias_matrix_single] "
+        "[pn06a_precession_bias_matrix_single] "
         f"label={label:<22} "
         f"max_abs_diff={float(max_abs_diff):+.12e}"
     )
@@ -121,15 +121,15 @@ def test_iau_precession_bias_matrix_single_against_erfa(tt_jd1, tt_jd2, label):
 
 
 @pytest.mark.parametrize("tt_jd1, tt_jd2, label", TT_JD_CASES)
-def test_iau_nutation_matrix_single_against_erfa(tt_jd1, tt_jd2, label):
+def test_pn06a_nutation_matrix_single_against_erfa(tt_jd1, tt_jd2, label):
     t = ((tt_jd1 - J2000) + tt_jd2) / JULIAN_CENTURY
 
-    actual = iau_nutation_matrix_single(t)
+    actual = pn06a_nutation_matrix_single(t)
     expected = jnp.asarray(erfa.num06a(tt_jd1, tt_jd2))
     max_abs_diff = jnp.max(jnp.abs(actual - expected))
 
     print(
-        "[iau_nutation_matrix_single] "
+        "[pn06a_nutation_matrix_single] "
         f"label={label:<22} "
         f"max_abs_diff={float(max_abs_diff):+.12e}"
     )
@@ -144,15 +144,15 @@ def test_iau_nutation_matrix_single_against_erfa(tt_jd1, tt_jd2, label):
 
 
 @pytest.mark.parametrize("tt_jd1, tt_jd2, label", TT_JD_CASES)
-def test_iau_bias_precession_nutation_matrix_single_against_erfa(tt_jd1, tt_jd2, label):
+def test_pn06a_bias_precession_nutation_matrix_single_against_erfa(tt_jd1, tt_jd2, label):
     t = ((tt_jd1 - J2000) + tt_jd2) / JULIAN_CENTURY
 
-    actual = iau_bias_precession_nutation_matrix_single(t)
+    actual = pn06a_bias_precession_nutation_matrix_single(t)
     expected = jnp.asarray(erfa.pnm06a(tt_jd1, tt_jd2))
     max_abs_diff = jnp.max(jnp.abs(actual - expected))
 
     print(
-        "[iau_bias_precession_nutation_matrix_single] "
+        "[pn06a_bias_precession_nutation_matrix_single] "
         f"label={label:<22} "
         f"max_abs_diff={float(max_abs_diff):+.12e}"
     )

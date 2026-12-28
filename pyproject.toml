@@ -9,7 +9,7 @@ description = "Differentiable small-body orbit computation and orbit determinati
 readme = "README-pypi.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "NOTICE"]
 authors = [
     { name = "Jianhua Cui" },
 ]
