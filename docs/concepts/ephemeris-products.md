@@ -1,53 +1,56 @@
 # Ephemeris Products
 
-DiffOrb builds ephemeris products from a fitted orbit or from a user-supplied orbit. These products share one idea: a
-target is propagated first, then product-specific quantities are read from the same dense trajectory.
+DiffOrb computes ephemeris tables either from a fitted orbit solution or from a specified initial state. All ephemeris
+types follow a unified procedure in which the target trajectory is numerically propagated once and all requested
+observables or geometric quantities are evaluated from that single dense trajectory.
 
-## Product Families
+## Ephemeris Types
 
-DiffOrb exposes several product families.
+DiffOrb provides 6 categories of ephemeris output:
 
-- Optical tables give right ascension, declination, topocentric angles, distance, phase angle, elongation, and
-  modeled magnitude.
-- Radar tables give two-way delay, Doppler shift, range, range rate, and transmitter and receiver pointing angles.
-- Vector tables give relative target-observer states.
-- Element tables give osculating elements at requested epochs.
-- Apsides tables give periapsis and apoapsis events.
-- Close-approach tables give close-approach epochs, distances, and relative speeds.
+- Optical ephemerides provide right ascension, declination, topocentric horizon coordinates, heliocentric and
+  topocentric distances, phase angle, solar elongation, and modeled apparent magnitude.
+- Radar ephemerides provide two-way radar delay, radar Doppler shift, range, range rate, and transmitter
+  and receiver pointing angles.
+- State-vector tables provide relative target-observer Cartesian position and velocity vectors.
+- Osculating-element tables provide osculating orbital elements at the requested epochs.
+- Apsides tables list the epochs and distances of periapsis and apoapsis passages.
+- Close-approach tables list epochs of minimum separation, minimum distances, and relative velocities.
 
 ## Correction Levels
 
-Vector products can have three correction levels.
+Relative state vectors are defined at 3 correction levels:
 
-- A geometric vector evaluates target and observer at the receive epoch and applies no light-time correction.
-- An astrometric vector solves one-way light time. The observer is evaluated at the receive epoch, and the target is
-  evaluated at the emission epoch. The light-time solution can include Shapiro delay.[^shapiro]
-- An apparent vector starts from the astrometric vector and applies stellar aberration.[^urban]
+- For a geometric vector, target and observer states are evaluated simultaneously at the receive epoch with no
+  light-time correction.
+- For an astrometric vector, the one-way light-time equation is solved. The observer state is evaluated at the
+  receive epoch, and the target state is evaluated at the retarded emission epoch. Relativistic Shapiro delay can be
+  included in the light-time solution.[^shapiro]
+- An apparent vector is obtained from the astrometric vector by applying stellar aberration.[^urban]
 
-Optical products have astrometric and apparent angles. They do not expose a geometric optical sky position.
-A direction with no light-time correction is usually not a useful optical observable.
+Optical ephemerides provide astrometric and apparent sky positions. Geometric sky positions without light-time
+correction are omitted, since they do not correspond to physically realizable optical observables.
 
-The optical apparent level applies more corrections than the vector apparent level. It includes gravitational light
-deflection by the Sun, stellar aberration, rotation to the true equator and equinox of date, and optional refraction for
-ground observers.[^urban]
+Apparent optical places include additional corrections beyond apparent state vectors. They incorporate gravitational
+light deflection by the Sun, stellar aberration, transformation to the true equator and equinox of date, and optional
+atmospheric refraction for ground-based observers.[^urban]
 
-## Relation To JPL Horizons
+## Relation to JPL Horizons
 
-One difference matters for direct comparison. DiffOrb's Earth-based apparent `RA/Dec` uses the modern equator-of-date
-rotation described in [Earth Rotation And Terrestrial Geometry](earth-rotation-and-terrestrial-geometry.md). JPL
-Horizons documents that its default Earth-based apparent `RA/Dec` uses the legacy `IAU 76/80` true-of-date system. The
-right-ascension origin in that legacy system is offset by about `53 mas` from the modern `IAU 2006/2000A`
-of-date origin.[^horizons]
+One reference-frame convention is important for direct comparisons with JPL Horizons. Earth-based apparent right
+ascension and declination in DiffOrb use the modern true-equator-of-date transformation described in
+[Earth Rotation and Orientation Parameters](earth-rotation-and-orientation-parameters.md). In contrast, JPL Horizons uses
+the legacy IAU 1976/1980 true-of-date system by default for Earth-based apparent coordinates. The origin of right
+ascension in that legacy system is offset by approximately \(53\,\mathrm{mas}\) from the modern IAU 2006/2000A true
+equinox of date.[^horizons]
 
-## Read Next
+## See Also
 
-- Read [Numerical Integrators And Dense Trajectories](numerical-integrators-and-dense-trajectories.md) for the
-  trajectory shared by the products.
-- Read [Light-Time Model](light-time-model.md) for one-way light time, two-way light time, and radar Doppler.
-- Read [Photocenter Correction](photocenter-correction.md) for the optical center-of-light correction used in comet
-  orbit fitting.
-- Use [Ephemeris Products Workflow](../workflows/ephemeris-products-workflow.md) for an end-to-end product path.
-- Use the [Ephemeris API](../api/ephemeris.md) for table fields and product calls.
+- [Numerical Integrators and Dense Trajectories](numerical-integrators-and-dense-trajectories.md): dense trajectory
+  interpolation shared by all ephemeris types.
+- [Light-Time Model](light-time-model.md): one-way optical and two-way radar light-time formulations.
+- [Photocenter Correction](photocenter-correction.md): comet center-of-light offsets in optical observations.
+- [Ephemeris Products Workflow](../workflows/ephemeris-products-workflow.md): end-to-end ephemeris pipeline.
 
 ## References
 
@@ -56,5 +59,6 @@ of-date origin.[^horizons]
 [^urban]: Urban, S. E., & Seidelmann, P. K. (eds.). *Explanatory Supplement to the Astronomical Almanac*, especially
 the chapters on astrometric and apparent place, relativity, and tropospheric delay.
 [^horizons]: JPL Solar System Dynamics. *Horizons System Manual*, especially the sections on Earth true equator and
-equinox of date, apparent `RA/Dec`, and the documented `-53 mas` offset between the legacy `IAU 76/80` and modern
-`IAU 2006/2000A` of-date right-ascension origins. <https://ssd.jpl.nasa.gov/horizons/manual.html>
+equinox of date, apparent right ascension and declination, and the documented \(-53\,\mathrm{mas}\) offset between
+the legacy IAU 1976/1980 and modern IAU 2006/2000A true-equinox-of-date right-ascension origins.
+<https://ssd.jpl.nasa.gov/horizons/manual.html>

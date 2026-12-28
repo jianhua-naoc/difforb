@@ -1,76 +1,101 @@
-# Time Scales And Epoch Storage
+# Time Scales and Epoch Storage
 
-DiffOrb uses `Time` for one physical instant. It uses `State` for one dynamical state at one epoch. The same instant can be viewed as Terrestrial Time (`TT`), International Atomic Time (`TAI`), Coordinated Universal Time (`UTC`), Universal Time 1 (`UT1`), mixed `UT`, or Barycentric Dynamical Time (`TDB`). `Time` stores the instant in `TT`. `State` uses the same instant in `TDB`.[^kaplan][^sofa]
+In astrodynamics, a single physical instant may be expressed in several astronomical time scales: Terrestrial Time
+(TT), International Atomic Time (TAI), Coordinated Universal Time (UTC), Universal Time 1 (UT1), mixed UT, and
+Barycentric Dynamical Time (TDB).[^kaplan][^sofa] DiffOrb adopts TT as the canonical reference scale for general
+observation epochs and TDB as the canonical independent variable for dynamical states and planetary ephemerides.
 
-## Core Contract
+## Canonical Time-Scale Conventions
 
-`Time` is the main epoch container in DiffOrb. One `Time` object can show several time-scale views without changing the instant it represents. `State` uses the same idea at the dynamical layer, but it keeps one canonical epoch form for propagation and reference-frame conversion.
-
-DiffOrb uses different canonical scales in these two layers. `TT` is the canonical scale for `Time`. `TDB` is the canonical scale for `State`.[^kaplan]
+A single physical epoch can be transformed among all supported time scales without altering the underlying instant.
+DiffOrb separates terrestrial timekeeping from Solar System dynamics. Terrestrial Time (TT) serves as the canonical
+scale for observation epochs and Earth-rotation transformations. In contrast, Barycentric Dynamical Time (TDB) serves
+as the canonical independent variable for orbital propagation, planetary ephemerides, and celestial reference-frame
+transformations.[^kaplan]
 
 ## Two-Part Julian Dates
 
-DiffOrb stores epochs as split Julian dates: `jd = jd1 + jd2`.[^sofa] The large part stays in `jd1`. The small remainder stays in `jd2`. This reduces precision loss when a large Julian date is combined with a small offset or a time-scale correction.
+To preserve numerical precision, epochs are represented as two-part Julian dates,
+\(\mathrm{JD} = \mathrm{JD}_1 + \mathrm{JD}_2\), following the Standards of Fundamental Astronomy (SOFA)
+convention.[^sofa] In this representation, \(\mathrm{JD}_1\) holds the integer or half-integer epoch day, and
+\(\mathrm{JD}_2\) holds the fractional day or small time offset. Retaining both components throughout all time-scale
+transformations prevents roundoff loss during the addition of small offsets or relativistic scale corrections. Both
+components should be preserved in double-precision arithmetic rather than summed into a single scalar Julian date.
 
-DiffOrb keeps this split form through the whole conversion chain. If you exchange data with `SOFA`-style code, keep both parts. Do not collapse them into one floating-point Julian date.
+## Astronomical Time Scales
 
-## Time Scales Used By DiffOrb
-
-In the modern International Astronomical Union (`IAU`) framework, some time scales are uniform atomic or coordinate scales, and some follow the Earth's real rotation.[^kaplan] DiffOrb follows that split. The current API exposes `TAI`, `TT`, `UTC`, `UT1`, mixed `UT`, and `TDB`. Geocentric Coordinate Time (`TCG`) and Barycentric Coordinate Time (`TCB`) matter in the formal background, but the current API does not expose them as standard `Time` views.
+In the International Astronomical Union (IAU) framework, astronomical time scales divide into uniform atomic or
+relativistic coordinate scales and scales tied to Earth's actual rotation.[^kaplan] DiffOrb implements TAI, TT, UTC,
+UT1, mixed UT, and TDB. Geocentric Coordinate Time (TCG) and Barycentric Coordinate Time (TCB) form the formal
+relativistic foundation of the IAU system. However, they are not included among the operational time scales in DiffOrb.
 
 ### Terrestrial Time
 
-`TT` is the canonical storage scale of `Time`. In practice, DiffOrb uses the standard relation `TT = TAI + 32.184 s`.[^sofa] Civil `UTC` connects to `TT`. Earth-rotation `UT1` also connects to `TT`. `TDB` is derived from `TT`.
+TT is an idealized uniform time scale on the rotating geoid and serves as the canonical reference scale for epoch
+transformations. It is realized from International Atomic Time through the exact relation
+\(\mathrm{TT} = \mathrm{TAI} + 32.184\,\mathrm{s}\).[^sofa] Transformations involving civil UTC, Earth-rotation UT1,
+and barycentric TDB are all referenced to TT.
 
 ### International Atomic Time
 
-`TAI` is the continuous atomic scale behind `TT`. In DiffOrb it mainly acts as the stable intermediate between `UTC` and `TT`.
+TAI is a continuous, uniform atomic time scale without leap seconds. It serves as the intermediate scale linking UTC
+and TT.
 
 ### Coordinated Universal Time
 
-`UTC` is the civil broadcast scale. DiffOrb defines it only for epochs on or after `1962-01-01`. For earlier epochs, use `UT1` instead.
+UTC is the civil broadcast time scale. In DiffOrb, UTC is defined only for epochs on or after 1962 January 1. Earlier
+epochs are represented in UT1.
 
-`UTC` started to appear in 1961, but DiffOrb uses `1962-01-01` as the boundary because the high-precision Earth Orientation Parameter (`EOP`) data used for Earth-based timing starts there. This also matches the JPL Horizons convention. Horizons treats observer-table `UT` as `UT1` before `1962-01-01` and as `UTC` on and after `1962-01-01`.[^horizons-ut]
+Although early forms of UTC were introduced in 1961, DiffOrb adopts 1962 January 1 as the boundary epoch. High-precision
+Earth Orientation Parameter (EOP) series begin on that date. This boundary also matches the JPL Horizons convention,
+which interprets observer-table UT as UT1 prior to 1962 January 1 and as UTC from that date onward.[^horizons-ut]
 
-Before 1972, `UTC` used linear rate adjustments instead of the modern leap-second system. DiffOrb keeps that historical distinction so converted observation times keep the right civil meaning.
+Prior to 1972, UTC employed linear frequency offsets and fractional step adjustments rather than integer leap seconds.
+DiffOrb retains this historical definition. Therefore, converted observation epochs from 1962 through 1971 preserve
+their true civil definition.
 
-### Universal Time 1 And Mixed UT
+### Universal Time 1 and Mixed UT
 
-`UT1` is the Earth-rotation time scale. It follows the actual rotation angle of the Earth and is the `UT` scale used by Earth-rotation geometry.[^kaplan][^iers]
+UT1 is directly proportional to the Earth Rotation Angle and is the time scale required for terrestrial-to-celestial
+coordinate transformations.[^kaplan][^iers]
 
-DiffOrb converts between `TT` and `UT1` with `EOP` data from the first covered epoch onward. Earlier epochs use the historical `Delta T = TT - UT1` model of Morrison et al.[^morrison]
+DiffOrb transforms between TT and UT1 using observed EOP data from the first tabulated epoch onward. Earlier epochs
+rely on the historical \(\Delta T = \mathrm{TT} - \mathrm{UT1}\) model of Morrison et al. (2021).[^morrison]
 
-DiffOrb also exposes a mixed `UT` view. It means `UT1` before `1962-01-01` and `UTC` on and after `1962-01-01`.
+DiffOrb also supports a mixed UT convention, representing UT1 before 1962 January 1 and UTC on and after that date.
 
 ### Barycentric Dynamical Time
 
-`TDB` is the practical barycentric dynamical scale used for state epochs and ephemeris arguments. It is not the same as `TCB`. It is designed to stay close to `TT` in average rate.[^kaplan]
+TDB is the barycentric dynamical time scale used as the independent argument of planetary ephemerides and equations of
+motion. Unlike TCB, TDB is linearly scaled to match the long-term average rate of TT at the geocenter, and it differs
+from TT primarily by periodic relativistic terms.[^kaplan]
 
-DiffOrb uses the same practical `TT -> TDB` model as `SOFA` `iauDtdb`.[^sofa] The inverse `TDB -> TT` path is built by fixed-point inversion of that same forward model.
+DiffOrb evaluates \(\mathrm{TDB} - \mathrm{TT}\) using the analytical series adopted by SOFA (Fairhead & Bretagnon
+1990).[^sofa] The inverse transformation from TDB to TT is obtained by fixed-point iteration of the forward series.
 
-In the topocentric form of the model, `TDB` can depend on observer position. For that reason, `Time.tdb(...)` accepts an `ITRS` location. If no location is supplied, DiffOrb uses the geocentric case.
+In the topocentric formulation, \(\mathrm{TDB} - \mathrm{TT}\) includes a small diurnal relativistic term that depends on
+the observer's International Terrestrial Reference System (ITRS) coordinates. If no terrestrial location is specified,
+DiffOrb evaluates the geocentric value.
 
-## Why Time Stores TT While State Uses TDB
+## Separation of TT and TDB
 
-These canonical choices serve different jobs. `Time` needs one uniform scale that can connect Earth-based inputs and outputs such as `UTC`, `UT1`, and `EOP` to barycentric dynamical work. `TT` is the bridge for that job. `State` is already a dynamical Cartesian object, so `TDB` is the more natural time scale for its epoch.
+Terrestrial timekeeping (UTC, UT1, and EOP) and Solar System dynamics have distinct physical roles. Terrestrial Time
+provides a uniform terrestrial scale that bridges civil time, Earth-rotation measurements, and barycentric
+transformations. In contrast, Solar System equations of motion and planetary ephemerides are formulated in Barycentric
+Dynamical Time. Therefore, DiffOrb represents general observation epochs in TT and dynamical state epochs in TDB.
 
-## Read Next
+## See Also
 
-- Read [Frames And State Representation](frames-and-state-representation.md) for the state-vector and reference-frame rules.
-- Read [Earth Rotation And Terrestrial Geometry](earth-rotation-and-terrestrial-geometry.md) for the `TT`/`UT1`/`EOP` chain behind terrestrial geometry.
-- Read [Earth Orientation Parameters](earth-orientation-parameters.md) for the measured Earth-rotation data used by
-  modern `UT1` and terrestrial geometry.
-- Use [Configure Earth Orientation Data](../guides/configure-earth-orientation-data.md) when you need to check or update
-  the local `EOP` file.
-- Use [Create And Convert Time Objects](../guides/create-and-convert-time-objects.md) when you need to build, inspect,
-  batch, or shift `Time` objects.
-- Use [Convert Between UTC, TT, TDB, UT1](../guides/convert-between-utc-tt-tdb-ut1.md) when you want the concrete conversion interfaces.
-- Use the [Time API](../api/time.md) for details on `Time`, `TimeDelta`, and time-scale views.
+- [Frames and State Representation](frames-and-state-representation.md): TDB epochs paired with Cartesian states.
+- [Earth Rotation and Orientation Parameters](earth-rotation-and-orientation-parameters.md): role of TT, UT1, and EOP
+  in terrestrial-to-celestial transformations.
+- [Earth Orientation Data (EOP)](../guides/configure-earth-orientation-data.md) and
+  [Time Objects and Scales](../guides/work-with-time-objects-and-scales.md): practical EOP and time-scale examples.
 
 ## References
 
-[^kaplan]: Kaplan, G. H. (2005). *The IAU Resolutions on Astronomical Reference Systems, Time Scales, and Earth Rotation Models: Explanation and Implementation*, especially the sections on `TT`, `TDB`, `UTC`, and `UT1`. U.S. Naval Observatory Circular 179. <https://aa.usno.navy.mil/publications/Circular_179>
-[^sofa]: Standards of Fundamental Astronomy. *SOFA Tools for Earth Attitude* and *SOFA Time Scale and Calendar Tools*, including the two-part Julian date convention and the practical `iauDtdb` model. <https://www.iausofa.org/>
-[^iers]: International Earth Rotation and Reference Systems Service. *IERS Conventions (2010)*, especially the sections on `UT1`, Earth rotation, and Earth orientation parameters.
-[^horizons-ut]: JPL Solar System Dynamics. *Horizons System Manual*, quantity 30, "TDB-UT," which defines observer-table `UT` as `UT1` before 1962 and `UTC` from 1962 onward. <https://ssd.jpl.nasa.gov/horizons/manual.html>
+[^kaplan]: Kaplan, G. H. (2005). *The IAU Resolutions on Astronomical Reference Systems, Time Scales, and Earth Rotation Models: Explanation and Implementation*, U.S. Naval Observatory Circular 179, especially the sections on TT, TDB, UTC, and UT1. <https://aa.usno.navy.mil/publications/Circular_179>
+[^sofa]: Standards of Fundamental Astronomy. *SOFA Tools for Earth Attitude* and *SOFA Time Scale and Calendar Tools*, including the two-part Julian date convention and the analytical TDB-TT series. <https://www.iausofa.org/>
+[^iers]: International Earth Rotation and Reference Systems Service. *IERS Conventions (2010)*, especially the sections on UT1, Earth rotation, and Earth orientation parameters.
+[^horizons-ut]: JPL Solar System Dynamics. *Horizons System Manual*, quantity 30, "TDB-UT," which defines observer-table UT as UT1 before 1962 and UTC from 1962 onward. <https://ssd.jpl.nasa.gov/horizons/manual.html>
 [^morrison]: Morrison, L. V., Stephenson, F. R., Hohenkerk, C. Y., & Zawilski, M. (2021). *Addendum 2020 to 'Measurement of the Earth's rotation: 720 BC to AD 2015'*. Proceedings of the Royal Society A, 477(2246), 20200776. <https://doi.org/10.1098/rspa.2020.0776>

@@ -1,6 +1,8 @@
 # Observation Data API
 
 ::: difforb.astrometry.ObservationData
+    options:
+      inherited_members: true
 
 ::: difforb.astrometry.PhotocenterCorrection
 

@@ -1,60 +1,98 @@
-# Weighting And Debiasing Models
+# Weighting and Debiasing Models
 
-Weighting and debiasing are separate models. Debiasing changes optical measurements. Weighting changes how strongly
-residuals count in the fit.
+Observation weighting and optical debiasing are distinct procedures in orbit determination. Debiasing
+corrects systematic positional and timing biases in optical astrometry. Weighting assigns statistical uncertainties that
+determine the relative contribution of each residual to the weighted least-squares objective.
 
-## Core Distinction
+## Debiasing Versus Weighting
 
-Debiasing removes known systematic error from optical astrometry. It changes the reported right ascension and
-declination before residuals are computed.
+Debiasing removes known systematic biases from optical astrometry by applying catalog-level and observatory-level
+corrections to the reported coordinates and timestamps prior to residual evaluation.
 
-Weighting describes random uncertainty. It does not change the measurement. It changes the inverse-variance weight used
-by weighted least squares.
+Weighting characterizes the random measurement uncertainty without altering the observed coordinates. It defines the
+inverse-variance weight matrix used in weighted least-squares estimation.
 
 ## Weighting Model
 
-If one scalar residual has adopted one-sigma uncertainty \(\sigma\), its weight is:
+For a scalar residual with adopted \(1\sigma\) uncertainty \(\sigma\), the statistical weight is:
 
 \[
-w = {1 \over \sigma^2}
+w = \frac{1}{\sigma^2}.
 \]
 
-A smaller uncertainty gives a larger weight. A larger uncertainty gives a smaller weight.
+Observations with smaller adopted uncertainties therefore receive larger statistical weights in the fit.
 
-Radar observations usually carry reported uncertainties, and DiffOrb uses them. Optical observations are less uniform.
-The Astrometric Data Exchange Standard (`ADES`) can store optical uncertainties, but they are optional. Older `MPC1992`
-optical records do not carry optical uncertainties.
+Planetary radar observations normally include observer-reported uncertainties, which are adopted directly. Optical
+observations are more heterogeneous. The Astrometry Data Exchange Standard (ADES) format supports explicit
+astrometric uncertainties. However, those entries are optional, and the legacy MPC 80-column (MPC1992) format does not
+include formal uncertainties.
 
-DiffOrb supports three practical optical weight sources.
+Optical observation weights are assigned from 3 sources:
 
-- The Vereš et al. statistical model, called `VFCC17` in DiffOrb.[^veres]
-- Reported uncertainties stored in observation rows.
-- Manual weights set by the user.
+- The statistical astrometric error model of Vereš et al. (2017), commonly denoted VFCC17.[^veres]
+- Formal astrometric uncertainties reported with the observations.
+- Explicitly specified observation weights.
 
 ## Debiasing Model
 
-Debiasing applies only to optical astrometry. It corrects systematic offsets linked to the star catalog used to reduce
-the observation.
+Debiasing applies only to optical astrometry. DiffOrb separates optical debiasing into 2 additive layers:
+catalog-level debiasing and observatory-level debiasing.
 
-DiffOrb uses the Eggl et al. catalog debiasing model.[^eggl] The correction depends on observation epoch, catalog code,
-and sky position. It is applied before the optical residual is formed.
+### Catalog-Level Debiasing
 
-## Where The Models Meet
+Catalog-level debiasing corrects systematic positional and proper-motion biases associated with the reference star
+catalog used in the astrometric reduction. DiffOrb adopts the catalog-level debiasing model of Eggl et al.
+(2020).[^eggl] The correction depends on observation epoch, reference star catalog, and sky position, and is applied
+equally to all observatories reduced with a given catalog prior to computing the optical O−C residuals.
 
-Debiased optical measurements and adopted weights meet in differential correction. The residual uses the corrected
-measurement. The weighted objective uses the adopted uncertainty.
+### Observatory-Level Debiasing
 
-Outlier rejection also depends on weights, because it tests whether fitted residuals are large relative to the adopted
-error model.
+Catalog-level debiasing cannot remove observatory-specific biases that arise from unpropagated stellar proper motions,
+uncorrected atmospheric dispersion, clock or timestamp reporting offsets, or instrumental offsets. DiffOrb therefore
+also provides an observatory-level debiasing model calibrated directly from asteroid astrometric residuals. The
+observatory-level bias vector \(\Delta\boldsymbol{\theta} = (\Delta\alpha^*, \Delta\delta)\), with
+\(\Delta\alpha^* = \Delta\alpha\cos\delta\), is expressed as the sum of 4 terms:
 
-## Read Next
+\[
+\Delta\boldsymbol{\theta}
+= \Delta\boldsymbol{\theta}_{\mathrm{sky}}
++ \Delta\boldsymbol{\theta}_{\mathrm{DCR}}
++ \Delta\boldsymbol{\theta}_{\mathrm{time}}
++ \Delta\boldsymbol{\theta}_{\mathrm{offset}}.
+\]
 
-- Read [Differential Correction](differential-correction.md) for the weighted objective.
-- Read [Outlier Rejection](outlier-rejection.md) for how weights enter the rejection test.
-- Use [Choose And Override Observation Weights](../guides/choose-and-override-observation-weights.md) for weight
-  policies.
-- Use [Inspect Optical Debias Corrections](../guides/inspect-optical-debias-corrections.md) for row-level debias output.
-- Use the [Weights API](../api/weights.md) and [Debiasing API](../api/debiasing.md) for symbol-level details.
+- **First-order vector spherical harmonic (VSH) terms with linear time variation (\(\Delta\boldsymbol{\theta}_{\mathrm{sky}}\)):**
+  represent large-scale sky-position variations and linear drifts over time for each observatory-catalog group using
+  degree-1 glide and rotation vectors.
+- **Atmospheric differential chromatic refraction (\(\Delta\boldsymbol{\theta}_{\mathrm{DCR}}\)):** models the
+  zenith-directed shift \(k_{\mathrm{DCR}}\tan z\,(\sin q, \cos q)\) for each observatory-filter group, where \(z\)
+  is the zenith angle and \(q\) is the parallactic angle.
+- **Timing offsets (\(\Delta\boldsymbol{\theta}_{\mathrm{time}}\)):** represent an offset
+  \(\Delta t = t_{\mathrm{rep}} - t_{\mathrm{true}}\) between the reported timestamp and the true exposure midpoint,
+  producing an along-track positional shift \(-\Delta t\,\mathbf{v}\) proportional to the plane-of-sky velocity
+  \(\mathbf{v}\). To avoid over-correcting fast-moving targets with shorter exposures, timing offsets are applied only
+  within calibrated sky-motion rate and induced angular-shift bounds.
+- **Piecewise-constant offsets (\(\Delta\boldsymbol{\theta}_{\mathrm{offset}}\)):** model constant mean biases and
+  step changes over time within each observatory-catalog group.
+
+The catalog-level and observatory-level debiasing models can be applied individually or summed additively prior to
+evaluating optical O−C residuals.
+
+## Role in Differential Correction and Outlier Rejection
+
+Debiased optical observations and adopted uncertainties are combined in differential correction. The O−C residuals are
+evaluated from the debiased coordinates and epochs, and the weighted least-squares objective incorporates the adopted
+measurement covariance.
+
+Outlier rejection also depends on the adopted weights, since each residual is tested relative to its adopted error
+covariance and the propagated orbit uncertainty.
+
+## See Also
+
+- [Differential Correction](differential-correction.md): weighted least-squares objective.
+- [Outlier Rejection](outlier-rejection.md): role of observation weights in chi-square outlier rejection.
+- [Observation Weighting](../guides/choose-and-override-observation-weights.md) and
+  [Optical Debiasing](../guides/inspect-optical-debias-corrections.md): practical weighting and debiasing examples.
 
 ## References
 

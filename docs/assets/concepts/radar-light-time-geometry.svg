@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 400" role="img" aria-labelledby="title desc">
   <title id="title">Simplified radar two-way light-time geometry</title>
-  <desc id="desc">A black-and-white schematic showing a radar signal transmitted from a ground station, reflected at the target, and received by a ground station.</desc>
+  <desc id="desc">A black-and-white schematic showing a radar signal transmitted from a ground observatory, reflected at the target, and received by a ground observatory.</desc>
   <defs>
     <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
       <path d="M 0 0 L 7 3.5 L 0 7 z" fill="#111827" />
@@ -10,7 +10,7 @@
       .label-bold { fill: #111827; font: 700 14px "Times New Roman", Times, serif; }
       .body { fill: #f8fafc; stroke: #111827; stroke-width: 1.3; }
       .target { fill: #f3f4f6; stroke: #111827; stroke-width: 1.3; }
-      .station { fill: #ffffff; stroke: #111827; stroke-width: 1.2; }
+      .observatory { fill: #ffffff; stroke: #111827; stroke-width: 1.2; }
       .bounce { fill: #111827; }
       .signal { stroke: #111827; stroke-width: 1.3; fill: none; marker-end: url(#arrow); }
     </style>
@@ -21,11 +21,11 @@
   <circle cx="310" cy="322" r="48" class="body" />
   <text x="310" y="386" text-anchor="middle" class="label">Earth</text>
 
-  <circle cx="277" cy="287" r="5.5" class="station" />
+  <circle cx="277" cy="287" r="5.5" class="observatory" />
   <text x="135" y="281" class="label-bold">Transmitter</text>
   <text x="154" y="299" class="label">transmit time</text>
 
-  <circle cx="343" cy="287" r="5.5" class="station" />
+  <circle cx="343" cy="287" r="5.5" class="observatory" />
   <text x="363" y="281" class="label-bold">Receiver</text>
   <text x="363" y="299" class="label">receive epoch</text>
 

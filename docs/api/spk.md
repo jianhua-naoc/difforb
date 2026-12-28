@@ -1,4 +1,4 @@
-# SPK API
+# SPK Ephemerides API
 
 ::: difforb.spk.Ephemeris
 

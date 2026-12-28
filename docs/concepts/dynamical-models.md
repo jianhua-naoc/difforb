@@ -1,58 +1,63 @@
 # Dynamical Models
 
-DiffOrb propagates one target small body in the Barycentric Celestial Reference System (`BCRS`) as a function of
-Barycentric Dynamical Time (`TDB`). A dynamical model gives the acceleration used by that propagation.
+DiffOrb propagates a target small body in the Barycentric Celestial Reference System (BCRS) as a function of
+Barycentric Dynamical Time (TDB). The dynamical model specifies the total barycentric acceleration vector evaluated
+during numerical propagation.
 
-## Core Model
+## Equations of Motion
 
-DiffOrb only integrates the target small body. It does not integrate the Sun, planets, Moon, Pluto, or massive asteroid
-perturbers. Those perturbing bodies are read from SPK-format ephemerides.
+DiffOrb integrates only the equations of motion of the target small body. The Sun, major planets, Moon, Pluto, and
+massive perturbing asteroids are not integrated simultaneously. Instead, their states are evaluated from precomputed
+planetary and asteroid ephemerides in SPK format.
 
-## Ephemeris-Backed Bodies
+## Perturbing-Body Ephemerides
 
-DiffOrb can load one SPK kernel or a list of SPK kernels. The kernels may store segments with different centers.
-DiffOrb finds and combines the needed path segments so a body state can be evaluated with respect to the Solar System
-Barycenter.
+Perturbing-body states may be supplied by one or more SPK ephemeris kernels whose segments are referenced to different
+coordinate origins. Relative state vectors along connected ephemeris segments are combined to evaluate each perturbing
+body with respect to the Solar System Barycenter (SSB).
 
-Many DE and asteroid SPK kernels store Chebyshev coefficients for position. DiffOrb evaluates the position at the
-requested `TDB` epoch. It then obtains velocity and acceleration from the same position interpolation by automatic
-differentiation. This keeps position, velocity, and acceleration tied to one interpolation model.
+Many JPL Development Ephemeris (DE) and asteroid SPK kernels store Chebyshev polynomial coefficients for position.
+Position is evaluated at the requested TDB epoch, and velocity and acceleration are obtained from the same polynomial
+representation. This procedure ensures mathematical consistency among the interpolated position, velocity, and
+acceleration vectors.
 
 ## Gravitational Terms
 
-DiffOrb supports additive gravitational force terms.[^urban]
+DiffOrb supports additive gravitational acceleration terms.[^urban]
 
-- Newtonian point-mass gravity gives the inverse-square acceleration from selected bodies.
-- Point-mass parameterized post-Newtonian (`PPN`) gravity adds the relativistic correction used for Solar System
-  propagation.
-- The second zonal harmonic (`J2`) models the leading oblateness effect of the Sun or Earth.
+- Newtonian point-mass gravitation represents the inverse-square gravitational acceleration produced by selected
+  perturbing bodies.
+- Parameterized post-Newtonian (PPN) point-mass gravitation incorporates the first-order general relativistic
+  correction for Solar System dynamics.
+- The second zonal harmonic (\(J_2\)) models the leading oblateness perturbation of the Sun or Earth.
 
-Users can choose which bodies use Newtonian gravity and which bodies use `PPN` gravity. Common setups use `PPN` for
-the Sun and major planets, and Newtonian gravity for selected massive asteroids.
+Newtonian and PPN gravitational formulations can be assigned independently to individual perturbing bodies. Standard
+high-precision dynamical models apply the PPN formulation to the Sun and major planets and Newtonian point-mass
+gravitation to selected massive asteroids.
 
 ## Non-Gravitational Terms
 
-For small bodies, DiffOrb uses empirical non-gravitational acceleration models for cometary outgassing, the Yarkovsky
-effect, and radiation pressure.[^marsden][^yarkovsky][^radiation] These models are written in one heliocentric
-radial-transverse-normal (`RTN`) form:
+For small bodies, DiffOrb adopts empirical non-gravitational acceleration models for cometary outgassing, the Yarkovsky
+effect, and direct solar radiation pressure.[^marsden][^yarkovsky][^radiation] These models share a single heliocentric
+radial-transverse-normal (RTN) formulation:
 
 \[
 \mathbf{a}_{\mathrm{ng}} =
 g(r)\left(A_1 \hat{\mathbf{r}} + A_2 \hat{\mathbf{t}} + A_3 \hat{\mathbf{n}}\right).
 \]
 
-Here \( r \) is the heliocentric distance. The unit vectors \( \hat{\mathbf{r}} \), \( \hat{\mathbf{t}} \), and
-\( \hat{\mathbf{n}} \) are the orbital radial, transverse, and normal directions. The parameters \( A_i \)
-\((i=1,2,3)\) are acceleration scale parameters in `au / day^2`. `A1` is radial, `A2` is
-transverse, and `A3` is normal. \( g(r) \) is a heliocentric-distance law. The default laws are normalized
-to \(g(1\,\mathrm{au})=1\).
+Here \(r\) is the heliocentric distance. The unit vectors \(\hat{\mathbf{r}}\), \(\hat{\mathbf{t}}\), and
+\(\hat{\mathbf{n}}\) denote the orbital radial, transverse, and normal directions. The parameters \(A_i\)
+(\(i = 1, 2, 3\)) are acceleration scale parameters in \(\mathrm{au}\,\mathrm{day}^{-2}\), where \(A_1\) is radial,
+\(A_2\) is transverse, and \(A_3\) is normal. The function \(g(r)\) is a heliocentric-distance law normalized to
+\(g(1\,\mathrm{au}) = 1\).
 
-For cometary outgassing, DiffOrb uses the Marsden cometary outgassing model.[^marsden] In this model, \( g(r) \)
-represents the sublimation rate as a function of heliocentric distance. The default \( g(r) \) corresponds to water-ice
-sublimation. Its shape parameters can be changed to represent sublimation processes of other materials, such as sodium
-or forsterite sublimation.[^sekanina-2015][^sekanina-2014]
+For cometary outgassing, DiffOrb uses the Marsden cometary outgassing model.[^marsden] In this model, \(g(r)\)
+represents the sublimation rate as a function of heliocentric distance. The standard law corresponds to water-ice
+sublimation, and its shape parameters can be modified to represent sublimation of other volatile or refractory species,
+such as sodium or forsterite.[^sekanina-2015][^sekanina-2014]
 
-An optional time lag `DT`, in TDB days, makes the outgassing asymmetric:
+An optional time lag \(\mathrm{DT}\), expressed in TDB days, introduces perihelion asymmetry into the outgassing law:
 
 \[
 \mathbf{a}_{\mathrm{ng}}(t) =
@@ -60,41 +65,38 @@ g\!\left(\widetilde r(t-\mathrm{DT})\right)
 \left(A_1\hat{\mathbf r}(t)+A_2\hat{\mathbf t}(t)+A_3\hat{\mathbf n}(t)\right).
 \]
 
-Here \(\widetilde r\) is evaluated by propagating the current heliocentric state
-on its osculating two-body orbit under the Sun's gravity. The RTN basis remains
-at the current epoch. Positive `DT` delays the activity peak until after
-perihelion; zero gives the symmetric model.[^sitarski-1994] `DT` can be fixed or
-jointly estimated with the acceleration components and orbital state. See
-[Estimate Nongravitational Parameters In Differential Correction](../guides/estimate-nongravitational-parameters-in-differential-correction.md#5-fix-or-estimate-the-outgassing-lag).
+Here \(\widetilde r\) is evaluated by propagating the current heliocentric state along its osculating two-body orbit
+under solar point-mass gravitation. The RTN basis vectors are evaluated at the current epoch \(t\). A positive value of
+\(\mathrm{DT}\) delays the peak outgassing activity until after perihelion. Setting \(\mathrm{DT} = 0\) recovers the
+symmetric model.[^sitarski-1994] The lag \(\mathrm{DT}\) can be held fixed or estimated jointly with the
+non-gravitational acceleration parameters and the orbital state. See
+[Non-Gravitational Parameters](../guides/estimate-nongravitational-parameters-in-differential-correction.md#5-fix-or-estimate-the-outgassing-lag-dt).
 
-By setting
+By adopting the inverse-square distance law
 
 \[
-g(r)=\left({1\,\mathrm{au}\over r}\right)^2,
+g(r) = \left(\frac{1\,\mathrm{au}}{r}\right)^2,
 \]
 
-the same `RTN` form can model the Yarkovsky effect as the purely transverse acceleration \( A_2 g(r) \), and radiation
-pressure as the purely radial acceleration \( A_1 g(r) \).[^farnocchia-2013]
+the same RTN form represents the Yarkovsky effect as the purely transverse acceleration \(A_2 g(r)\) and direct solar
+radiation pressure as the purely radial acceleration \(A_1 g(r)\).[^farnocchia-2013]
 
-These are empirical acceleration models for orbit determination. They are not complete physical models of gas flow,
-thermal emission, or surface scattering.
+These formulations are empirical acceleration models for orbit determination. They are not complete thermophysical or
+gas-dynamic models of outgassing, thermal emission, or surface scattering.
 
-## Model Boundary
+## Separation from Observables and Numerical Integrators
 
-The force model defines acceleration. It does not define observations. Optical and radar observations use the
-propagated target state, site states, and light-time models in later layers.
+The dynamical model defines only the equations of motion and does not specify observable quantities. Optical and radar
+observable models combine the propagated target trajectory with observer states and relativistic light-time
+corrections separately. Likewise, the choice of numerical integration scheme is independent of the force model.
 
-The force model also does not choose the numerical method. That belongs to the integrator layer.
+## See Also
 
-## Read Next
-
-- Read [Numerical Integrators And Dense Trajectories](numerical-integrators-and-dense-trajectories.md) for the
-  propagation layer that uses the dynamical model.
-- Read [Light-Time Model](light-time-model.md) for one-way optical light time, two-way radar light time, and radar
-  Doppler.
-- Use [Configure Force Models And Dynamic Systems](../guides/configure-force-models-and-dynamic-systems.md) when you
-  need the concrete force-model setup.
-- Use the [Dynamics API](../api/dynamics.md) for symbol-level details.
+- [Numerical Integrators and Dense Trajectories](numerical-integrators-and-dense-trajectories.md): adaptive integration
+  of the equations of motion.
+- [Light-Time Model](light-time-model.md): optical and radar signal-propagation delays.
+- [Force Models and Dynamic Systems](../guides/configure-force-models-and-dynamic-systems.md): practical force-model
+  configuration.
 
 ## References
 

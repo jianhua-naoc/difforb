@@ -1,4 +1,4 @@
-# Body API
+# Body and Sites API
 
 ::: difforb.body.EphemerisBody
 

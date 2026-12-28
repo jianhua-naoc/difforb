@@ -19,7 +19,7 @@ differentiation, JIT compilation, and vectorized execution.
 
 ## Installation
 
-DiffOrb requires Python 3.11 or later.
+DiffOrb requires Python 3.12 or later.
 
 ```bash
 python -m pip install difforb

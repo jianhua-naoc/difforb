@@ -1,72 +1,77 @@
 # Keplerian Elements
 
-DiffOrb uses `KepElement` for osculating Keplerian elements at one Barycentric Dynamical Time (`TDB`) epoch. The object is an alternate representation of an orbit state, not a propagator and not a replacement for frame-aware Cartesian `State` objects.
+Osculating Keplerian elements provide an alternative parameterization of an orbital state at a single Barycentric
+Dynamical Time (TDB) epoch. They define the instantaneous two-body conic section tangent to the perturbed trajectory at
+that epoch rather than a propagated trajectory or a substitute for Cartesian state vectors.
 
-`KepElement` is useful when the input or output product is naturally element-based, such as a Horizons element query, an initial orbit table, or an inspection product after propagation or orbit determination. Dynamics, observer geometry, and most frame transformations still operate on Cartesian states.
+Osculating elements are standard for orbital catalogs, ephemeris queries such as JPL Horizons, initial orbit tables,
+and post-fit orbital summaries. In contrast, numerical orbit integration, observer geometry, and celestial
+reference-frame transformations are formulated in Cartesian coordinates.
 
-## Element Representation
+## Element Parameterization
 
-DiffOrb stores a `KepElement` as:
+An osculating element set at a TDB epoch \(t\) is parameterized by 6 orbital elements:
 
-| Attribute | Meaning | Unit |
+| Symbol | Quantity | Unit |
 | --- | --- | --- |
-| `tdb` | Element epoch | `TDB` |
-| `p` | Semi-latus rectum | `au` |
-| `e` | Eccentricity | dimensionless |
-| `inc` | Inclination | radians |
-| `node` | Longitude of ascending node | radians |
-| `peri` | Argument of perihelion | radians |
-| `m` | Mean anomaly | radians |
+| \(t\) | Osculating epoch | TDB |
+| \(p\) | Semi-latus rectum | \(\mathrm{au}\) |
+| \(e\) | Eccentricity | dimensionless |
+| \(i\) | Inclination | \(\mathrm{rad}\) |
+| \(\Omega\) | Longitude of the ascending node | \(\mathrm{rad}\) |
+| \(\omega\) | Argument of perihelion | \(\mathrm{rad}\) |
+| \(M\) | Mean anomaly | \(\mathrm{rad}\) |
 
-The stored six-element array is ordered as `[p, e, inc, node, peri, m]`. Leading dimensions are batch dimensions, following the same scalar-and-batch convention described in [Batch Inputs And Shapes](batch-inputs-and-shapes.md).
+DiffOrb parameterizes orbital size by the semi-latus rectum \(p\) rather than the semi-major axis \(a\). For
+non-parabolic orbits, the 2 quantities are related by \(p = a(1 - e^2)\). Unlike \(a\), which diverges at \(e = 1\),
+the semi-latus rectum remains finite for elliptic (\(e < 1\)), parabolic (\(e = 1\)), and hyperbolic (\(e > 1\))
+trajectories. All angular elements (\(i, \Omega, \omega, M\)) are represented internally in radians.
 
-The semi-major axis `a` is a derived property, not the stored distance element. `KepElement.from_classical(...)` accepts the classical set `(a, e, inc, node, peri, m)` and converts it to the stored semi-latus rectum using `p = a * (1 - e**2)`. Angle inputs to `from_classical(...)` are in degrees by default; the constructed object stores radians.
+## Reference Frame and Transformation Conventions
 
-## Epoch And Cartesian Boundary
+Osculating Keplerian elements in DiffOrb are defined at a TDB epoch in the heliocentric ecliptic-of-J2000.0 reference
+frame using the solar gravitational parameter \(\mu_\odot\). Cartesian positions are expressed in \(\mathrm{au}\) and
+velocities in \(\mathrm{au}\,\mathrm{day}^{-1}\).
 
-The epoch of a `KepElement` is stored as `TDB`. This matches the time scale used by `State` and by Solar-System dynamics in DiffOrb.
+Transforming between osculating elements and a Cartesian state in another celestial reference frame (such as BCRS or
+GCRS) requires an intermediate frame transformation to or from the heliocentric ecliptic-of-J2000.0 frame using
+planetary ephemeris states of the Sun or Earth at the osculating epoch.
 
-The Cartesian boundary of `KepElement` is fixed:
+## Osculating Elements and Perturbed Trajectories
 
-- `KepElement.state()` returns a `State` in `HELIO_ECLIP_J2000`.
-- Position is in `au`.
-- Velocity is in `au / day`.
-- The frame origin is the Sun.
-- The axis orientation is the heliocentric ecliptic-of-`J2000.0` convention used by the DiffOrb `HELIO_ECLIP_J2000` frame.
+Osculating elements represent an instantaneous heliocentric two-body orbit at a single epoch. Under planetary and
+non-gravitational perturbations, the osculating elements vary continuously with time. Therefore, an element set does not
+by itself represent a propagated trajectory.
 
-The reverse conversion follows the same boundary. `KepElement.from_state(...)` first converts the input `State` to `HELIO_ECLIP_J2000`, then extracts the element set. If the input state has an origin that requires Sun or Earth ephemerides for the frame conversion, pass the corresponding `EphemerisBody` objects.
+Full \(N\)-body propagation in DiffOrb is carried out in BCRS Cartesian coordinates. Initializing a perturbed
+integration from osculating elements therefore involves 2 transformations: the conversion from osculating elements to
+a heliocentric ecliptic-of-J2000.0 Cartesian state, followed by the transformation from heliocentric ecliptic-of-J2000.0
+to BCRS using the barycentric state of the Sun at the osculating epoch.
 
-## Relationship To State And SmallBody
+## Derived Two-Body Quantities
 
-`KepElement` describes an osculating two-body orbit matching one state at one epoch. Under perturbations, the corresponding elements change with time. A `KepElement` by itself is not an integrated trajectory.
+From an osculating element set and the solar gravitational parameter \(\mu_\odot\), standard two-body quantities can be
+derived:
 
-`SmallBody.create(...)` accepts a `KepElement`, but `SmallBody` stores its initial orbit as canonical `BCRS`. That means there are two distinct boundaries:
+- The semi-major axis \(a = p / (1 - e^2)\) for non-parabolic orbits (diverging as \(e \to 1\)).
+- The true anomaly \(\nu\), obtained by solving the elliptic, parabolic, or hyperbolic form of Kepler's equation.
+- The two-body orbital period \(P = 2\pi\sqrt{a^3 / \mu_\odot}\) for elliptic orbits (\(e < 1\)).
+- The epoch of perihelion passage \(T_p\) for elliptic orbits.
 
-- `KepElement.state()` converts elements to a heliocentric `HELIO_ECLIP_J2000` state.
-- `SmallBody.create(elements, sun=sun)` converts that heliocentric state to the `BCRS` state stored on `body.orbit0`.
+## Coordinate Singularities
 
-Keep this distinction explicit when comparing printed states or debugging frame conversions.
+Classical Keplerian angles are singular or poorly conditioned for certain orbital geometries. Near zero inclination
+(\(i \to 0\)), the longitude of the ascending node \(\Omega\) is ill-defined. Near zero eccentricity (\(e \to 0\)), the
+argument of perihelion \(\omega\) and the anomaly are not individually well-defined. Under such near-singular
+geometries, round-trip transformations preserve the physical Cartesian state, while individual angular elements can be
+numerically sensitive or convention-dependent.
 
-## Derived Quantities
+Classical Keplerian elements are appropriate for orbital catalogs and two-body characterization. For near-circular,
+near-equatorial, or near-parabolic trajectories, as well as dynamical propagation and astrometric geometry, Cartesian
+state vectors avoid coordinate singularities.
 
-`KepElement` exposes derived quantities for common inspection tasks:
+## See Also
 
-- `a` returns the semi-major axis in `au`; it returns `inf` for the parabolic case.
-- `v` returns the true anomaly in radians by solving the appropriate Kepler equation branch.
-- `period` returns the two-body orbital period in days for elliptic cases and `inf` for non-periodic cases.
-- `perit_jd` returns the perihelion time as a Julian Date for elliptic cases and `nan` for non-periodic cases.
-
-These quantities are derived from the stored element set and the solar gravitational parameter used by the element conversion routines.
-
-## Singular Cases
-
-The classical Keplerian angles are singular or poorly conditioned for some geometries. Near zero inclination, the line of nodes is not well defined. Near zero eccentricity, the argument of perihelion and true anomaly are not individually well defined. Round-trip conversion can preserve the physical Cartesian state while producing angle values that are numerically unstable or convention-dependent in these cases.
-
-Use `KepElement` when the classical element convention is the intended representation. Use Cartesian `State` objects when the orbit is close to a classical-element singularity or when downstream code only needs geometry and dynamics.
-
-## Read Next
-
-- Read [Frames And State Representation](frames-and-state-representation.md) for the Cartesian state and frame contracts used by `KepElement.state()`.
-- Use [Create And Convert Keplerian Elements](../guides/create-and-convert-keplerian-elements.md) for the concrete construction and round-trip conversion path.
-- Use [Create A SmallBody From State Or Elements](../guides/create-a-smallbody-from-state-or-elements.md) when an element set should become a propagated `SmallBody`.
-- Use the [Core API](../api/core.md) for details on `KepElement`.
+- [Frames and State Representation](frames-and-state-representation.md): Cartesian state-vector conventions.
+- [Keplerian Elements (Guide)](../guides/create-and-convert-keplerian-elements.md) and
+  [SmallBody Initialization](../guides/create-a-smallbody-from-state-or-elements.md): practical element conversions.

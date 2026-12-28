@@ -1,3 +1,3 @@
-# Ephemeris API
+# Ephemeris Products API
 
 ::: difforb.ephemeris.EphemerisGenerator

@@ -1,5 +1,5 @@
 # Outlier Rejection API
 
-::: difforb.od.Chi2OutlierRejecter
-
-::: difforb.od.InteractiveOutlierPolicy
+::: difforb.od.CarpinoOutlierPolicy
+    options:
+      inherited_members: true

@@ -1,13 +1,19 @@
 # Orbit Determination API
 
-::: difforb.od.IODSolver
+::: difforb.od.OrbitEstimator
 
-::: difforb.od.DCSolver
+::: difforb.od.OrbitFit
 
-::: difforb.od.ODSolver
+::: difforb.od.OrbitComparison
 
-::: difforb.od.IODStrategy
+::: difforb.od.IODResult
 
-::: difforb.od.DCStrategy
+::: difforb.od.LevenbergMarquardt
 
-::: difforb.od.ODAnalysis
+::: difforb.od.GaussianPrior
+
+::: difforb.od.result.ResidualTable
+    options:
+      inherited_members: true
+
+::: difforb.od.result.OrbitPosterior

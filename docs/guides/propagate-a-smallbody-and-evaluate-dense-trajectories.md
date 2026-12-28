@@ -1,28 +1,38 @@
-# Propagate A SmallBody And Evaluate Dense Trajectories
+# Orbit Propagation and Dense Trajectories
 
-This guide shows how to propagate a `SmallBody` over a chosen interval and query position and velocity from the dense trajectory inside the solved interval.
+In DiffOrb, propagating a `SmallBody` produces a continuous dense trajectory over the solved interval rather than
+saving states only at fixed output epochs. That dense trajectory supports state evaluation at any intermediate epoch
+and provides states for optical reduction, radar reduction, and ephemeris tables without re-integrating the orbit.
 
-Use [Configure Force Models And Dynamic Systems](configure-force-models-and-dynamic-systems.md) first when you need a custom force model; the propagation path here uses the standard built-in force model.
+!!! note
+    The examples below require a registered planetary SPK kernel (`de441.bsp`) covering the propagation span (see
+    [SPK Kernels and Major Bodies](load-spk-kernels-and-query-major-bodies.md)).
 
-## Prerequisites
+## 1. Propagate a `SmallBody` over a chosen interval
 
-- Activate the project environment described in [Installation](../installation.md).
-- You need a local planetary SPK kernel. Replace the placeholder path in the snippet with a local file such as
-  `de441.bsp`.
-- The initial orbit below is already a canonical `BCRS` state.
+`SmallBody.propagate(...)` returns a new `SmallBody` whose `.trajectory` stores the dense collocation polynomials from
+`t_start` to `t_end` (propagating forward and backward from the body's initial epoch as needed).
 
-For the model-level background, read [Numerical Integrators And Dense Trajectories](../concepts/numerical-integrators-and-dense-trajectories.md).
+### `SmallBody.propagate(...)` parameters
 
-## 1. Build the initial `SmallBody`
+| Parameter | Default | Role |
+| --- | --- | --- |
+| `t_start`, `t_end` | *(required)* | Scalar or batched `TDBView` bounds defining the solved interval. |
+| `force_model` | *(required)* | `ForceModel` supplying barycentric accelerations. |
+| `integrator` | *(required)* | `NumericalIntegrator` (such as `GaussRadauIntegrator`) controlling collocation order, precision (`"f64"` or `"d64"`), and step tolerance. |
+| `grid` | `False` | `True` evaluates the Cartesian product of batched bodies and time windows. |
+| `device` *(keyword-only)* | `None` | Optional JAX device (for example CPU or CUDA GPU) for placing propagation arrays. |
 
-Start from a canonical `BCRS` state.
+Starting from an unpropagated `SmallBody` at 2025 January 2 TDB (`state0`), we propagate forward to 2025 February 15
+TDB using the standard dynamical system and GR15 (`f64`, `tol=1e-12`):
 
 ```python
 from difforb.body import SmallBody
 from difforb.core import BCRS, State, Time
+from difforb.dynamics import DynamicSystem
+from difforb.integrator import GaussRadauIntegrator
 
 t0 = Time.from_tdb_date(2025, 1, 2)
-
 state0 = State(
     tdb=t0.tdb(),
     pos=[1.685775738339898, -1.336388854313325, -0.2144927004440800],
@@ -31,169 +41,111 @@ state0 = State(
 )
 
 body = SmallBody.create(state0)
-print(body)
-```
-
-```text title="Output"
-<SmallBody shape=() epoch_jd=2460677.500000000 frame=BCRS mag_model=none trajectory=uninitialized>
-```
-
-The orbit is ready. The trajectory is not ready yet.
-
-## 2. Build model and integrator
-
-Load the planetary kernel. Then build the standard force model and one integrator.
-
-```python
-from difforb.dynamics import DynamicSystem
-from difforb.spk import set_default_ephemeris
-from difforb.integrator import GaussRadauIntegrator
-
-planetary_kernel = "/path/to/your/de441.bsp"
-set_default_ephemeris(planetary_kernel)
+print("Before propagate:", body)
 
 force_model = DynamicSystem.from_standard_system().build_force_model()
-integrator = GaussRadauIntegrator(tol=1e-12)
-
-print(force_model)
-print(integrator)
-```
-
-This path uses the standard major-body background and the default 15th-order `GaussRadauIntegrator` integrator. Use
-`GaussRadauIntegrator(order=19, tol=1e-16, precision="d64")` when you need double-double precision.
-
-## 3. Propagate the orbit
-
-Choose the end epoch and call `propagate(...)`.
-
-```python
-from difforb.core import Time
-
+integrator = GaussRadauIntegrator()
 t_end = Time.from_tdb_date(2025, 2, 15)
-body = body.propagate(t0.tdb(), t_end.tdb(), force_model, integrator)
 
-print(body)
-print(body.trajectory is not None)
+body = body.propagate(t0.tdb(), t_end.tdb(), force_model, integrator)
+print("After propagate: ", body)
 ```
 
 ```text title="Output"
-<SmallBody shape=() epoch_jd=2460677.500000000 frame=BCRS mag_model=none trajectory=ready>
-True
+Before propagate: <SmallBody shape=() epoch_jd=2460677.500000000 frame=BCRS mag_model=none trajectory=uninitialized>
+After propagate:  <SmallBody shape=() epoch_jd=2460677.500000000 frame=BCRS mag_model=none trajectory=ready>
 ```
 
-After this call, the dense trajectory is stored in `body.trajectory`.
+Once `trajectory=ready`, the original unpropagated state and the dense trajectory are both stored on `body`. Leave
+extra margin at both ends of `[t_start, t_end]` if optical or radar light-time iteration will query earlier emission or
+bounce epochs.
 
-## 4. Check whether one epoch is covered
+## 2. Check coverage and query intermediate states
 
-Use `is_covered(...)` before you query.
+Before evaluating arbitrary epochs, you can verify that they fall inside the solved interval with
+`body.trajectory.is_covered(jd1, jd2)`. Two query interfaces then evaluate the same collocation polynomial:
+
+- `body.trajectory.evaluate(jd1, jd2)` returns raw barycentric `(pos, vel)` arrays in au and $\mathrm{au}\,\mathrm{day}^{-1}$.
+- `body.state(tdb, frame=...)` returns a full `State` object in BCRS or any requested reference frame.
 
 ```python
+import numpy as np
+
 inside = Time.from_tdb_date(2025, 1, 20)
 outside = Time.from_tdb_date(2025, 3, 1)
 
-print(bool(body.trajectory.is_covered(inside.tdb().jd1, inside.tdb().jd2)))
-print(bool(body.trajectory.is_covered(outside.tdb().jd1, outside.tdb().jd2)))
-```
+print("Covered 2025-01-20:", bool(body.trajectory.is_covered(inside.tdb().jd1, inside.tdb().jd2)))
+print("Covered 2025-03-01:", bool(body.trajectory.is_covered(outside.tdb().jd1, outside.tdb().jd2)))
 
-```text title="Output"
-True
-False
-```
-
-The first epoch is inside the solved interval. The second is outside.
-
-## 5. Query the dense trajectory directly
-
-Use `body.trajectory.evaluate(...)` when you want canonical `BCRS` position and velocity.
-
-```python
 pos_i, vel_i = body.trajectory.evaluate(inside.tdb().jd1, inside.tdb().jd2)
+state_i = body.state(inside.tdb())
 
-print(pos_i)
-print(vel_i)
+print("Trajectory pos (au):  ", np.round(np.asarray(pos_i), 8))
+print("Trajectory vel (au/d):", np.round(np.asarray(vel_i), 8))
+print("State frame and pos:  ", state_i.frame.name, np.round(np.asarray(state_i.pos), 8))
 ```
 
 ```text title="Output"
-[ 1.8396007  -1.20465751 -0.14124085]
-[0.00809158 0.00763366 0.00411113]
+Covered 2025-01-20: True
+Covered 2025-03-01: False
+Trajectory pos (au):   [ 1.8396007  -1.20465751 -0.14124085]
+Trajectory vel (au/d): [0.00809158 0.00763366 0.00411113]
+State frame and pos:   BCRS [ 1.8396007  -1.20465751 -0.14124085]
 ```
 
-These are the interpolated Cartesian position and velocity at `2025-01-20 TDB`.
+Both interfaces return identical BCRS coordinates at 2025 January 20 TDB. Prefer `body.state(...)` for high-level
+frame transforms and ephemeris work, and `body.trajectory.evaluate(...)` inside low-level JAX kernels.
 
-## 6. Query through `SmallBody`
+## 3. Select a JAX execution device
 
-Use `body.state(...)` when you want a full `State` object.
+Passing `device=` to `propagate(...)` copies the propagation inputs (initial state, force model, integrator, and time
+bounds) onto that JAX device for integration and returns a propagated `SmallBody` residing on that device without
+altering floating-point precision (`"f64"` or `"d64"`). The example below targets `cpu` and runs on both macOS and
+Linux. On a CUDA-enabled Linux machine, substitute `jax.devices("cuda")[0]`.
 
-```python
-state_i = body.state(inside.tdb(), frame=BCRS)
-
-print(state_i.frame.name)
-print(state_i.pos)
-print(state_i.vel)
-```
-
-```text title="Output"
-BCRS
-[ 1.8396007  -1.20465751 -0.14124085]
-[0.00809158 0.00763366 0.00411113]
-```
-
-The values match the direct trajectory interpolation. The difference is that `body.state(...)` returns a `State` object.
-
-## Select an execution device
-
-Pass a JAX device to place the propagation inputs, including force-model and ephemeris arrays, on that device. The numerical model remains FP64. The following uses a CPU and also runs on a Mac; use `jax.devices("cuda")[0]` in a Linux environment with a working JAX CUDA installation to select an NVIDIA GPU.
+Subsequent query inputs (and any `EphemerisGenerator` built from the propagated body) must reside on the same device:
 
 ```python
 import equinox as eqx
 import jax
 
+from difforb.body import Site
+from difforb.ephemeris import EphemerisGenerator
+
 device = jax.devices("cpu")[0]
-body_on_device = body.propagate(
-    t0.tdb(), t_end.tdb(), force_model, integrator, device=device,
-)
+body_dev = body.propagate(t0.tdb(), t_end.tdb(), force_model, integrator, device=device)
 
-# Query inputs must use placement consistent with the trajectory.
-arrays, metadata = eqx.partition(inside.tdb(), eqx.is_array)
-query_on_device = eqx.combine(jax.device_put(arrays, device), metadata)
-state_on_device = body_on_device.state(query_on_device)
+arrays, meta = eqx.partition(inside.tdb(), eqx.is_array)
+query_dev = eqx.combine(jax.device_put(arrays, device), meta)
+state_dev = body_dev.state(query_dev)
+print("Device state dtype:", state_dev.pos.dtype.name, "device:", next(iter(state_dev.pos.devices())))
 
-assert state_on_device.pos.dtype.name == "float64"
-assert state_on_device.pos.devices() == {device}
-```
-
-The original body and force model retain their arrays. Omitting `device` preserves the existing JAX placement behavior. No precision conversion or automatic transfer of subsequent query inputs is performed.
-
-Propagation remains compatible with `jit`, `jacfwd`, and `jvp`. Capture the device in a closure or treat it as a static argument when compiling an enclosing function. Place the enclosing function's inputs consistently: an inner `device` argument does not override the enclosing computation's placement constraints. CPU and CUDA results should be compared with numerical tolerances, rather than requiring bitwise equality.
-
-For ephemeris tables, also place the generator's Sun and Earth arrays and the query inputs on that device. `EphemerisGenerator` uses the registered default ephemeris and has no separate device option.
-
-```python
-from difforb.body.site import Site
-from difforb.ephemeris.generator import EphemerisGenerator
-
-generator = EphemerisGenerator(body_on_device)
+gen_dev = EphemerisGenerator(body_dev)
 observer = Site.from_code("568").require_ground()
-arrays, metadata = eqx.partition((generator, inside, observer), eqx.is_array)
-generator, query, observer = eqx.combine(jax.device_put(arrays, device), metadata)
-table = generator.optical_table(query, observer)
-
-assert table.astrometric_ra.dtype.name == "float64"
-assert table.astrometric_ra.devices() == {device}
+arrays, meta = eqx.partition((gen_dev, inside, observer), eqx.is_array)
+gen_dev, query_t_dev, observer_dev = eqx.combine(jax.device_put(arrays, device), meta)
+table = gen_dev.optical_table(query_t_dev, observer_dev)
+print(
+    f"Device optical RA/Dec (deg): {float(table.astrometric_ra):.6f}, "
+    f"{float(table.astrometric_dec):.6f} ({table.astrometric_ra.dtype.name})"
+)
 ```
 
-## Common Mistakes
+```text title="Output"
+Device state dtype: float64 device: TFRT_CPU_0
+Device optical RA/Dec (deg): 319.647739, -8.888241 (float64)
+```
 
-- `body.trajectory` is `None` until you call `propagate(...)`.
-- `body.state(...)` fails if the query epoch is outside the solved interval.
-- `trajectory.evaluate(...)` takes split Julian date parts, not a `Time` object.
-- When `tol` is omitted, `GaussRadauIntegrator` defaults to `1e-12` for `precision="f64"` and `1e-16` for `precision="d64"`.
+Propagation remains fully compatible with `jax.jit`, `jax.jacfwd`, and `jax.jvp`. Note that CPU and CUDA results
+should be compared within numerical tolerances rather than requiring bitwise equality.
 
-## Next Steps
+## See Also
 
-- Continue to [Configure Force Models And Dynamic Systems](configure-force-models-and-dynamic-systems.md) if you want a
-  custom force model.
-- Continue to [Ephemeris Products Workflow](../workflows/ephemeris-products-workflow.md) if you want observer products
-  from the propagated orbit.
-- Use the [Body API](../api/body.md), [Dynamics API](../api/dynamics.md), and [Integrator API](../api/integrator.md)
-  for details on propagation objects.
+- [Numerical Integrators and Dense Trajectories](../concepts/numerical-integrators-and-dense-trajectories.md):
+  collocation polynomials behind dense output.
+- [Adaptive Gauss-Radau Integrator](configure-gauss-radau-integrator.md): double-double (`"d64"`) propagation and
+  higher collocation orders.
+- [Optical and Vector Ephemerides](get-optical-outputs-in-observer-and-vector-modes.md) and
+  [Planetary Radar Ephemerides](get-radar-outputs-in-monostatic-and-bistatic-geometry.md): generating ephemeris tables
+  from `body`.
+- [Body and Sites API](../api/body.md) and [Integrator API](../api/integrator.md): full signatures.

@@ -2,8 +2,11 @@
 # MkDocs 1.6.1 is pinned here as the compatible site generator version.
 # MkDocs 1.6.1 currently has a file-watching regression with `click>8.2.1`
 # under `mkdocs serve`, so pin Click to keep live reload working.
+# `pymdown-extensions>=12.2` made `md` required in `Highlight.__init__`,
+# breaking `mkdocstrings==1.0.4`; pin to the verified compatible release.
 mkdocs-material==9.7.6
 mkdocs==1.6.1
 click==8.2.1
+pymdown-extensions==10.21.2
 mkdocstrings==1.0.4
 mkdocstrings-python==2.0.3

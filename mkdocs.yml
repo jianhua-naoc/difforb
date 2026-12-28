@@ -1,6 +1,8 @@
 site_name: DiffOrb
-site_description: Differentiable small-body orbit computation and orbit determination with JAX.
+site_description: Differentiable small-body orbit propagation, orbit determination, and ephemeris generation with JAX.
 site_url: https://difforb.readthedocs.io/en/latest/
+repo_url: https://github.com/jianhua-naoc/difforb
+repo_name: jianhua-naoc/difforb
 docs_dir: docs
 
 theme:
@@ -8,27 +10,39 @@ theme:
   language: en
   logo: assets/brand/difforb-logo-white.png
   favicon: assets/brand/difforb-logo-favicon.png
+  font:
+    text: Inter
+    code: JetBrains Mono
+  icon:
+    repo: fontawesome/brands/github
   features:
     - navigation.tabs
     - navigation.tabs.sticky
+    - navigation.top
+    - navigation.footer
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.tabs.link
   palette:
     - media: "(prefers-color-scheme)"
       toggle:
-        icon: material/lightbulb-auto
+        icon: material/brightness-auto
         name: Switch to light mode
     - media: "(prefers-color-scheme: light)"
       scheme: default
-      primary: teal
-      accent: amber
+      primary: custom
+      accent: custom
       toggle:
-        icon: material/lightbulb
+        icon: material/weather-sunny
         name: Switch to dark mode
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
-      primary: teal
-      accent: amber
+      primary: custom
+      accent: custom
       toggle:
-        icon: material/lightbulb-outline
+        icon: material/weather-night
         name: Switch to system preference
 
 plugins:
@@ -40,12 +54,19 @@ plugins:
             - .
           options:
             docstring_style: numpy
+            docstring_section_style: list
             docstring_options:
               warn_unknown_params: false
               warn_missing_types: false
             inherited_members: false
             members_order: source
             merge_init_into_class: true
+            separate_signature: true
+            show_signature_annotations: true
+            signature_crossrefs: true
+            line_length: 80
+            show_symbol_type_heading: true
+            show_symbol_type_toc: true
             show_root_heading: true
             show_root_full_path: false
             show_source: false
@@ -62,104 +83,101 @@ markdown_extensions:
   - pymdownx.arithmatex:
       generic: true
   - pymdownx.details
-  - pymdownx.highlight
+  - pymdownx.highlight:
+      anchor_linenums: true
   - pymdownx.inlinehilite
   - pymdownx.snippets
   - pymdownx.superfences
   - pymdownx.tabbed:
       alternate_style: true
 
+extra:
+  generator: false
+
 extra_css:
   - assets/vendor/katex/dist/katex.min.css
-  - stylesheets/header.css
+  - stylesheets/extra.css
 
 extra_javascript:
   - assets/vendor/katex/dist/katex.min.js
   - assets/vendor/katex/dist/contrib/auto-render.min.js
   - javascripts/katex.js
+  - javascripts/orbit-hero.js
 
 nav:
   - Overview: index.md
   - Installation: installation.md
   - Concepts:
       - Overview: concepts/index.md
-      - Foundations:
-          - Time Scales And Epoch Storage: concepts/time-scales-and-epoch-storage.md
-          - Frames And State Representation: concepts/frames-and-state-representation.md
+      - Time and Reference Systems:
+          - Time Scales and Epoch Storage: concepts/time-scales-and-epoch-storage.md
+          - Frames and State Representation: concepts/frames-and-state-representation.md
           - Keplerian Elements: concepts/keplerian-elements.md
-      - Batch Inputs And Shapes: concepts/batch-inputs-and-shapes.md
-      - Observer Geometry:
-          - Earth Rotation And Terrestrial Geometry: concepts/earth-rotation-and-terrestrial-geometry.md
-          - Earth Orientation Parameters: concepts/earth-orientation-parameters.md
-          - Observer Site Keys And Observer Types: concepts/observer-site-classes-and-observer-types.md
-      - Observation Models:
-          - Light-Time Model: concepts/light-time-model.md
-          - Photocenter Correction: concepts/photocenter-correction.md
-      - Propagation And Ephemeris Products:
+          - Earth Rotation and Orientation Parameters: concepts/earth-rotation-and-orientation-parameters.md
+      - Dynamics and Ephemerides:
           - Dynamical Models: concepts/dynamical-models.md
-          - Numerical Integrators And Dense Trajectories: concepts/numerical-integrators-and-dense-trajectories.md
+          - Numerical Integrators and Dense Trajectories: concepts/numerical-integrators-and-dense-trajectories.md
+          - Light-Time Model: concepts/light-time-model.md
           - Ephemeris Products: concepts/ephemeris-products.md
-      - Orbit Determination:
-          - Overview: concepts/orbit-determination-overview.md
+      - Observations and Orbit Determination:
+          - Weighting and Debiasing Models: concepts/weighting-and-debiasing-models.md
+          - Photocenter Correction: concepts/photocenter-correction.md
           - Initial Orbit Determination: concepts/initial-orbit-determination.md
           - Differential Correction: concepts/differential-correction.md
-          - Weighting And Debiasing Models: concepts/weighting-and-debiasing-models.md
           - Outlier Rejection: concepts/outlier-rejection.md
   - Guides:
       - Overview: guides/index.md
-      - Time And Epochs:
-          - Configure Earth Orientation Data: guides/configure-earth-orientation-data.md
-          - Create And Convert Time Objects: guides/create-and-convert-time-objects.md
-          - Convert Between UTC, TT, TDB, UT1: guides/convert-between-utc-tt-tdb-ut1.md
-      - Ephemerides And Bodies:
-          - Load SPK Kernels And Query Major Bodies: guides/load-spk-kernels-and-query-major-bodies.md
-          - Create And Convert Keplerian Elements: guides/create-and-convert-keplerian-elements.md
-          - Create A SmallBody From State Or Elements: guides/create-a-smallbody-from-state-or-elements.md
-      - States And Frames:
-          - Build State From Cartesian Data: guides/build-state-from-cartesian-data.md
-          - Transform State Between Frames: guides/transform-state-between-frames.md
-      - Observer Geometry:
-          - Get Earth Rotation Quantities And Matrices: guides/get-earth-rotation-quantities-and-matrices.md
-          - Create A Ground Site And Get Its GCRS State: guides/create-a-groundsite-and-get-its-gcrs-state.md
-          - Create A Space Site And Reuse Its GCRS State: guides/create-a-spacesite-and-reuse-its-gcrs-state.md
-      - Dynamics And Propagation:
-          - Configure Force Models And Dynamic Systems: guides/configure-force-models-and-dynamic-systems.md
-          - Propagate A SmallBody And Evaluate Dense Trajectories: guides/propagate-a-smallbody-and-evaluate-dense-trajectories.md
+      - Time and Earth Orientation:
+          - Earth Orientation Data (EOP): guides/configure-earth-orientation-data.md
+          - Time Objects and Scales: guides/work-with-time-objects-and-scales.md
+          - Earth Rotation Matrices: guides/get-earth-rotation-quantities-and-matrices.md
+      - States, Elements, and Sites:
+          - States and Frame Transformations: guides/build-and-transform-states.md
+          - Keplerian Elements: guides/create-and-convert-keplerian-elements.md
+          - Ground and Space Sites: guides/create-ground-and-space-sites.md
+      - Dynamics and Propagation:
+          - SPK Kernels and Major Bodies: guides/load-spk-kernels-and-query-major-bodies.md
+          - SmallBody Initialization: guides/create-a-smallbody-from-state-or-elements.md
+          - Force Models and Dynamic Systems: guides/configure-force-models-and-dynamic-systems.md
+          - Adaptive Gauss-Radau Integrator: guides/configure-gauss-radau-integrator.md
+          - Orbit Propagation and Dense Trajectories: guides/propagate-a-smallbody-and-evaluate-dense-trajectories.md
       - Ephemeris Products:
-          - Get Optical Outputs In Observer And Vector Modes: guides/get-optical-outputs-in-observer-and-vector-modes.md
-          - Get Radar Outputs In Monostatic And Bistatic Geometry: guides/get-radar-outputs-in-monostatic-and-bistatic-geometry.md
-      - Observation Preparation:
-          - Load Online Observations From MPC And JPL: guides/load-online-observations-from-mpc-and-jpl.md
-          - Load Local ADES Observations: guides/load-local-ades-observations.md
-          - Choose And Override Observation Weights: guides/choose-and-override-observation-weights.md
-          - Inspect Optical Debias Corrections: guides/inspect-optical-debias-corrections.md
+          - Optical and Vector Ephemerides: guides/get-optical-outputs-in-observer-and-vector-modes.md
+          - Planetary Radar Ephemerides: guides/get-radar-outputs-in-monostatic-and-bistatic-geometry.md
+          - Elements, Apsides, and Close Approaches: guides/elements-apsides-and-close-approaches.md
+      - Observation Data:
+          - Loading and Filtering Observations: guides/load-observations.md
+          - Observation Weighting: guides/choose-and-override-observation-weights.md
+          - Optical Debiasing: guides/inspect-optical-debias-corrections.md
       - Orbit Determination:
-          - Solve Initial Orbit From Optical Observations: guides/solve-initial-orbit-from-optical-observations.md
-          - Configure Outlier Rejection For Orbit Determination: guides/configure-outlier-rejection-for-orbit-determination.md
-          - Run Differential Correction From An Initial Orbit: guides/run-differential-correction-from-an-initial-orbit.md
-          - Run Integrated Orbit Determination With ODSolver: guides/run-integrated-orbit-determination-with-odsolver.md
-          - Inspect Differential Correction Results: guides/inspect-differential-correction-results.md
-          - Analyze Residuals By Station And Tracklet: guides/analyze-residuals-by-station-and-tracklet.md
-          - Estimate Nongravitational Parameters In Differential Correction: guides/estimate-nongravitational-parameters-in-differential-correction.md
-          - Estimate A Comet Photocenter Offset In Differential Correction: guides/estimate-comet-photocenter-offset.md
-      - Use Batch Inputs Across DiffOrb APIs: guides/use-batch-inputs-across-difforb-apis.md
+          - Initial Orbit Determination: guides/solve-initial-orbit-from-optical-observations.md
+          - Differential Correction: guides/run-differential-correction-from-an-initial-orbit.md
+          - Inspecting Fit Results: guides/inspect-differential-correction-results.md
+          - Observatory and Tracklet Residuals: guides/analyze-residuals-by-observatory-and-tracklet.md
+          - Outlier Rejection: guides/configure-outlier-rejection-for-orbit-determination.md
+          - Non-Gravitational Parameters: guides/estimate-nongravitational-parameters-in-differential-correction.md
+          - Comet Photocenter Offset: guides/estimate-comet-photocenter-offset.md
+          - Refitting and Solution Comparison: guides/refit-and-compare-orbit-solutions.md
+          - Priors and Differentiable Posteriors: guides/use-priors-and-differentiable-posteriors.md
+      - Vectorization:
+          - Batch Inputs and Grid Evaluation: guides/use-batch-inputs-across-difforb-apis.md
   - Workflows:
       - Overview: workflows/index.md
-      - Ephemeris Products Workflow: workflows/ephemeris-products-workflow.md
-      - Orbit Determination Workflow: workflows/orbit-determination-workflow.md
+      - Ephemeris Products: workflows/ephemeris-products-workflow.md
+      - Orbit Determination: workflows/orbit-determination-workflow.md
   - API:
-      - Scope And Conventions: api/index.md
-      - Core: api/core.md
+      - Conventions: api/index.md
+      - Time: api/time.md
       - Earth Orientation Parameters: api/eop.md
       - State: api/state.md
-      - Time: api/time.md
-      - Body: api/body.md
-      - Observation Data: api/observation-data.md
-      - Debiasing: api/debiasing.md
-      - Weights: api/weights.md
+      - Keplerian Elements: api/core.md
+      - Body and Sites: api/body.md
+      - SPK Ephemerides: api/spk.md
       - Dynamics: api/dynamics.md
       - Integrator: api/integrator.md
-      - SPK: api/spk.md
-      - Ephemeris: api/ephemeris.md
+      - Ephemeris Products: api/ephemeris.md
+      - Observation Data: api/observation-data.md
+      - Weights: api/weights.md
+      - Debiasing: api/debiasing.md
       - Outlier Rejection: api/outlier-rejection.md
       - Orbit Determination: api/od.md

@@ -1,38 +1,29 @@
-# Get Radar Outputs In Monostatic And Bistatic Geometry
+# Planetary Radar Ephemerides
 
-This guide shows how to get DiffOrb radar outputs for 2025 BC10, compare receive-epoch predictions with JPL radar astrometry records, and request transmit-epoch pointing for radar guidance.
+Planetary radar experiments require 2 distinct ephemeris modes: **receive-epoch mode** (`epoch_at="receive"`) for
+reducing recorded delay and Doppler astrometry, and **transmit-epoch mode** (`epoch_at="transmit"`) for antenna
+pointing and Doppler guidance before a scheduled transmit epoch. DiffOrb supports both modes in monostatic (`tx == rx`)
+and bistatic (`tx != rx`) geometry through `EphemerisGenerator.radar_table(...)`, demonstrated below on **2025 BC10**
+at Goldstone DSS-14 and Green Bank GBT.
 
-For the model behind these outputs, read [Light-Time Model](../concepts/light-time-model.md).
+!!! note
+    The examples below require planetary (`de441.bsp`) and asteroid (`sb441-n16.bsp`) SPK kernels (see
+    [SPK Kernels and Major Bodies](load-spk-kernels-and-query-major-bodies.md)). The propagated trajectory must cover
+    the reference epoch as well as the bounce, transmit, and receive epochs reached by the two-way light-time solver.
 
-## Prerequisites
+## 1. Propagate the target and build `EphemerisGenerator`
 
-- Activate the project environment described in [Installation](../installation.md).
-- You need a local planetary SPK kernel and a local asteroid SPK kernel. Replace the placeholder paths in the snippet with local files such as `de441.bsp` and `sb441-n16.bsp`.
-- The target must already have a propagated trajectory before `radar_table(...)` can be called.
-- The propagated interval must cover the supplied reference epoch and the other epochs reached by the two-way light-time solution.
-- `radar_table(...)` uses `epoch_at="receive"` by default, so `t` is a receive epoch unless you request `epoch_at="transmit"`.
-- The comparison values below come from the
-  [NASA/JPL Small-Body Radar Astrometry API](https://ssd-api.jpl.nasa.gov/doc/sb_radar.html) query for `2025 BC10`.
-- Receive epochs before `1962-01-01` are not supported.
-- `tx_freq` must be given in `Hz`; the JPL radar table reports frequency in `MHz`.
-
-## 1. Prepare inputs
-
-Use a `BCRS` state for 2025 BC10 at `TDB JD 2460741.5`, Goldstone DSS-14 (`253`), and the 8.56 GHz transmit frequency reported with the JPL radar records. The propagation uses the extended dynamical system, so the large-asteroid perturbing bodies require the asteroid SPK kernel.
-
-Replace the initial state with your own fitted orbit when you need to compare another orbit solution.
+Start from a BCRS state of **2025 BC10** at TDB JD 2460741.5, propagate through 2025 April 6 UTC under the extended
+dynamical system, and construct ground `Site` objects for Goldstone DSS-14 (`"-14"`) and the Green Bank Telescope
+(`"-9"`). Prefer JPL radar codes (`"-14"`, `"-9"`) over general MPC codes for accurate antenna coordinates, pass
+`tx_freq` in Hz (multiplying JPL MHz values by $10^6$), and keep query epochs on or after 1962 January 1 UTC:
 
 ```python
 from difforb.body import Site, SmallBody
 from difforb.core import BCRS, State, Time
 from difforb.dynamics import DynamicSystem
-from difforb.spk import set_default_ephemeris
 from difforb.ephemeris import EphemerisGenerator
 from difforb.integrator import GaussRadauIntegrator
-
-planetary_kernel = "/path/to/your/de441.bsp"
-asteroid_kernel = "/path/to/your/sb441-n16.bsp"
-set_default_ephemeris([planetary_kernel, asteroid_kernel])
 
 t0 = Time.from_tdb_jd(2460741.0, 0.5)
 state0 = State(
@@ -42,149 +33,157 @@ state0 = State(
     frame=BCRS,
 )
 
-body = SmallBody.create(state0)
 force_model = DynamicSystem.from_extended_system().build_force_model()
-integrator = GaussRadauIntegrator(tol=1e-12)
-body = body.propagate(
+integrator = GaussRadauIntegrator()
+body = SmallBody.create(state0).propagate(
     t0.tdb(),
     Time.from_utc_date(2025, 4, 6).tdb(),
     force_model,
     integrator,
 )
 
-rx = Site.from_code("253").require_ground()
-tx_freq = 8.56e9
+dss14 = Site.from_code("-14").require_ground()
+gbt = Site.from_code("-9").require_ground()
+tx_freq = 8.56e9  # 8560 MHz in Hz
 
 generator = EphemerisGenerator(body)
-print(body.trajectory is not None)
+print("Trajectory ready:", body.trajectory is not None)
 ```
 
 ```text title="Output"
-True
+Trajectory ready: True
 ```
 
-Now the target and radar site are ready for the JPL receive epochs.
+### `EphemerisGenerator.radar_table(...)` parameters
 
-## 2. Compare monostatic delay
+| Parameter | Default | Role |
+| --- | --- | --- |
+| `t` | *(required)* | Scalar or batched `Time` reference epoch (must be on or after 1962 January 1 UTC). |
+| `rx` | *(required)* | Receiving `Site` (typically a ground site, while space sites return `NaN` pointing angles). |
+| `tx` | `None` | Transmitting `Site` (typically a ground site). If omitted, `tx` defaults to `rx` (monostatic radar). |
+| `tx_freq` | `0.0` | Transmitted carrier frequency in Hz (multiply JPL MHz values by $10^6$). |
+| `epoch_at` | `"receive"` | `"receive"` treats `t` as the echo receive epoch. `"transmit"` treats `t` as the signal transmit epoch. |
+| `grid` | `False` | `True` evaluates the Cartesian product over batched targets, epochs, and sites. |
 
-Use `radar_table(...)` with `rx` and `tx_freq`. If `tx` is omitted, DiffOrb uses `rx` as the transmitter, so
-the geometry is monostatic.
+## 2. Compare monostatic delay and Doppler shift with JPL observations
+
+If `tx` is omitted, `radar_table(...)` uses `rx` as both transmitter and receiver. Below we evaluate one Goldstone
+delay epoch and one Doppler epoch from the NASA/JPL Small-Body Radar Astrometry database for **2025 BC10** and inspect
+the differences (`model - JPL`):
 
 ```python
 delay_epoch = Time.from_utc_date(2025, 4, 5, 19, 50, 0.0)
 jpl_delay_us = 25268924.08
-
-delay_prediction = generator.radar_table(
+delay_pred = generator.radar_table(
     delay_epoch,
-    rx=rx,
+    rx=dss14,
     tx_freq=tx_freq,
-    epoch_at="receive",
 )
 
-print("MODEL_DELAY_US", round(float(delay_prediction.radar_delay), 3))
-print("JPL_DELAY_US", jpl_delay_us)
-print("DELAY_RESIDUAL_US", round(float(delay_prediction.radar_delay) - jpl_delay_us, 3))
-print("MODEL_RANGE_AU", float(delay_prediction.radar_range))
-```
-
-```text title="Output"
-MODEL_DELAY_US 25268924.17
-JPL_DELAY_US 25268924.08
-DELAY_RESIDUAL_US 0.09
-MODEL_RANGE_AU 0.05063864112917258
-```
-
-`DELAY_RESIDUAL_US` is `model - JPL`. This value is tied to the initial orbit, force model, integrator tolerance, SPK
-kernel, and JPL record used above.
-
-The returned fields used here are:
-
-- `radar_delay` in microseconds
-- `radar_range` in `au`
-- `tx_azimuth` and `tx_elevation` in degrees
-- `rx_azimuth` and `rx_elevation` in degrees
-
-Delay and range are two-way quantities reported for the reference epoch. The pointing angles are split by transmitter and receiver endpoint.
-
-## 3. Compare monostatic Doppler
-
-```python
 doppler_epoch = Time.from_utc_date(2025, 4, 5, 19, 30, 0.0)
 jpl_doppler_hz = -245905.543
-
-doppler_prediction = generator.radar_table(
+doppler_pred = generator.radar_table(
     doppler_epoch,
-    rx=rx,
+    rx=dss14,
     tx_freq=tx_freq,
-    epoch_at="receive",
 )
 
-print("MODEL_DOPPLER_HZ", round(float(doppler_prediction.radar_doppler), 3))
-print("JPL_DOPPLER_HZ", jpl_doppler_hz)
-print("DOPPLER_RESIDUAL_HZ", round(float(doppler_prediction.radar_doppler) - jpl_doppler_hz, 3))
-print("MODEL_RATE_AU_PER_D", float(doppler_prediction.radar_rate))
+print(
+    f"Monostatic delay (us):   {float(delay_pred.radar_delay):.3f} "
+    f"(JPL: {jpl_delay_us:.2f}, diff: {float(delay_pred.radar_delay) - jpl_delay_us:+.3f} us)"
+)
+print(f"Two-way range (au):      {float(delay_pred.radar_range):.8f}")
+print(
+    f"Monostatic Doppler (Hz): {float(doppler_pred.radar_doppler):.3f} "
+    f"(JPL: {jpl_doppler_hz:.3f}, diff: {float(doppler_pred.radar_doppler) - jpl_doppler_hz:+.3f} Hz)"
+)
+print(f"Two-way rate (au/d):     {float(doppler_pred.radar_rate):.9f}")
 ```
 
 ```text title="Output"
-MODEL_DOPPLER_HZ -245905.726
-JPL_DOPPLER_HZ -245905.543
-DOPPLER_RESIDUAL_HZ -0.183
-MODEL_RATE_AU_PER_D 0.004973978575682943
+Monostatic delay (us):   25268924.209 (JPL: 25268924.08, diff: +0.129 us)
+Two-way range (au):      0.05063864
+Monostatic Doppler (Hz): -245905.756 (JPL: -245905.543, diff: -0.213 Hz)
+Two-way rate (au/d):     0.004973979
 ```
 
-`DOPPLER_RESIDUAL_HZ` is also `model - JPL`.
+Both observables match the JPL radar observations to well within the 1 $\mu\mathrm{s}$ and 1 Hz measurement
+uncertainties (+0.129 $\mu\mathrm{s}$ in delay and -0.213 Hz in Doppler shift). All 4 printed radar observables
+(`radar_delay` in $\mu\mathrm{s}$, `radar_doppler` in Hz, `radar_range` in au, and `radar_rate` in
+$\mathrm{au}\,\mathrm{day}^{-1}$) are two-way quantities.
 
-The returned fields used here are:
+## 3. Compute bistatic delay, Doppler shift, and separate endpoint pointing
 
-- `radar_doppler` in `Hz`
-- `radar_rate` in `au / day`
-
-Both values are two-way quantities reported at the receive epoch.
-
-## 4. Get transmit-epoch pointing for guidance
-
-For radar guidance, use the station transmit time as `t` and set `epoch_at="transmit"`. The returned table still reports the solved two-way delay and Doppler, but the reference epoch stored in `table.t` is the transmit epoch.
+To model a bistatic experiment (here Goldstone DSS-14 transmitting to Green Bank GBT), pass distinct `tx=` and `rx=`
+sites. `radar_table(...)` solves the up-leg from `tx` to the bounce epoch and the down-leg from the bounce epoch to
+`rx`. It returns separate transmitter and receiver azimuth and elevation angles:
 
 ```python
-transmit_epoch = Time.from_utc_date(2025, 4, 5, 19, 30, 0.0)
+bistatic = generator.radar_table(
+    delay_epoch,
+    rx=gbt,
+    tx=dss14,
+    tx_freq=tx_freq,
+)
 
+print(
+    f"Bistatic (DSS-14 -> GBT) delay (us):   {float(bistatic.radar_delay):.3f} "
+    f"(diff vs monostatic: {float(bistatic.radar_delay - delay_pred.radar_delay):+.3f} us)"
+)
+print(
+    f"Bistatic (DSS-14 -> GBT) Doppler (Hz): {float(bistatic.radar_doppler):.3f} "
+    f"(diff vs monostatic: {float(bistatic.radar_doppler - delay_pred.radar_doppler):+.3f} Hz)"
+)
+print(f"Bistatic TX az/el (deg): {float(bistatic.tx_azimuth):.4f}, {float(bistatic.tx_elevation):.4f}")
+print(f"Bistatic RX az/el (deg): {float(bistatic.rx_azimuth):.4f}, {float(bistatic.rx_elevation):.4f}")
+```
+
+```text title="Output"
+Bistatic (DSS-14 -> GBT) delay (us):   25260759.343 (diff vs monostatic: -8164.867 us)
+Bistatic (DSS-14 -> GBT) Doppler (Hz): -258521.741 (diff vs monostatic: -3287.457 Hz)
+Bistatic TX az/el (deg): 66.4628, 25.9494
+Bistatic RX az/el (deg): 85.4653, 55.3377
+```
+
+Relative to monostatic DSS-14, the eastern baseline to Green Bank shortens the round-trip delay by 8.165 ms and changes
+the received Doppler shift by -3.287 kHz, while the target is at 25.95 degrees elevation at DSS-14 and 55.34
+degrees elevation at GBT.
+
+## 4. Compute transmit-epoch pointing for radar guidance
+
+During observation planning, the scheduled transmit epoch at the observatory is known ahead of the echo receive epoch. Setting
+`epoch_at="transmit"` solves the two-way light-time geometry forward in time from the transmit epoch:
+
+```python
 guidance = generator.radar_table(
-    transmit_epoch,
-    rx=rx,
+    doppler_epoch,
+    rx=dss14,
     tx_freq=tx_freq,
     epoch_at="transmit",
 )
 
-print("TX_AZ_DEG", float(guidance.tx_azimuth))
-print("TX_EL_DEG", float(guidance.tx_elevation))
-print("RX_AZ_DEG", float(guidance.rx_azimuth))
-print("RX_EL_DEG", float(guidance.rx_elevation))
-print("ROUND_TRIP_DELAY_US", float(guidance.radar_delay))
+print(f"Guidance TX az/el (deg): {float(guidance.tx_azimuth):.4f}, {float(guidance.tx_elevation):.4f}")
+print(f"Guidance RX az/el (deg): {float(guidance.rx_azimuth):.4f}, {float(guidance.rx_elevation):.4f}")
+print(f"Guidance round-trip delay (us): {float(guidance.radar_delay):.3f}")
 ```
 
 ```text title="Output"
-TX_AZ_DEG 64.11405417154161
-TX_EL_DEG 21.98592316142398
-RX_AZ_DEG 64.1607155655092
-RX_EL_DEG 22.060486811022276
-ROUND_TRIP_DELAY_US 25234524.37860918
+Guidance TX az/el (deg): 64.1140, 21.9859
+Guidance RX az/el (deg): 64.1607, 22.0605
+Guidance round-trip delay (us): 25234524.414
 ```
 
-Use the `tx_*` fields to point the transmitting antenna at the transmit epoch. Use the `rx_*` fields for the receive-side pointing at the solved return epoch.
+Even for a monostatic antenna, the 25.23 s round-trip light time shifts the target by 0.047 degrees in azimuth and
+0.075 degrees in elevation between the transmit epoch (`tx_azimuth`, `tx_elevation`) and the receive epoch (`rx_azimuth`,
+`rx_elevation`).
 
-## Common Mistakes
+## See Also
 
-- `t` is interpreted by `epoch_at`; use `epoch_at="transmit"` when the known epoch is the station transmit time.
-- `tx_freq` must be given in `Hz`; multiply JPL `MHz` values by `1e6`.
-- If `tx` is omitted, DiffOrb uses `rx`, so the call is monostatic.
-- `radar_delay`, `radar_doppler`, `radar_range`, and `radar_rate` are all two-way quantities.
-- Residuals depend on the orbit, force model, integrator tolerance, and SPK kernel.
-- Receive epochs before `1962-01-01` are not supported.
-- The propagated interval must cover the target bounce epoch reached by the two-way light-time solution.
-
-## Next Steps
-
-- Read [Light-Time Model](../concepts/light-time-model.md) if you want the model behind these outputs.
-- Continue to [Propagate A SmallBody And Evaluate Dense Trajectories](propagate-a-smallbody-and-evaluate-dense-trajectories.md) if you want the propagation setup by itself.
-- Continue to [Run Differential Correction From An Initial Orbit](run-differential-correction-from-an-initial-orbit.md) if you need a fitted orbit before comparing residuals.
-- Use the [Ephemeris API](../api/ephemeris.md) for details on radar tables.
+- [Light-Time Model](../concepts/light-time-model.md): two-way radar light-time and automatic-differentiation Doppler
+  formulation.
+- [Elements, Apsides, and Close Approaches](elements-apsides-and-close-approaches.md): osculating elements and orbital
+  events from the same trajectory.
+- [Differential Correction](run-differential-correction-from-an-initial-orbit.md) and
+  [Refitting and Solution Comparison](refit-and-compare-orbit-solutions.md): joint optical and radar orbit fits and
+  multi-solution radar prediction comparisons via `OrbitComparison.ephemeris_generator(...)`.
+- [Ephemeris Products API](../api/ephemeris.md): complete signatures of `EphemerisGenerator.radar_table`.

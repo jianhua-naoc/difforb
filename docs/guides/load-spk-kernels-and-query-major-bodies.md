@@ -1,79 +1,67 @@
-# Load SPK Kernels And Query Major Bodies
+# SPK Kernels and Major Bodies
 
-This guide shows how to set a default `SPK` kernel, inspect the major-body names it exposes, and query body states at one `TDB` epoch.
+DiffOrb evaluates planetary and perturbing-asteroid states directly in JAX from NAIF SPK kernels (such as JPL DE441
+and SB441-N16) rather than binding to a single hard-coded ephemeris. You can register one process-local default
+ephemeris with `set_default_ephemeris(...)` or pass an explicit `Ephemeris` instance wherever multiple kernel sets must
+coexist.
 
-Use the state, site, and small-body guides after this one when you need downstream use of SPK-backed bodies.
+!!! note
+    The examples below require at least one local SPK kernel such as `de441.bsp` (and optionally `sb441-n16.bsp` for
+    the 16 large main-belt asteroid perturbers).
 
-## Prerequisites
+## 1. Register single or merged SPK kernels
 
-- Activate the project environment described in [Installation](../installation.md).
-- You need at least one local SPK kernel, such as a planetary kernel like `de441.bsp`.
-- Querying major bodies uses `TDB` input epochs.
+The simplest workflow configures one process-local default ephemeris via `set_default_ephemeris(...)` (separate worker
+processes must each register their own ephemeris). Downstream components (`EphemerisBody`, `DynamicSystem`,
+`SmallBody`, and `OrbitEstimator`) automatically read from this default ephemeris unless an explicit `Ephemeris` is
+supplied.
 
-## 1. Set the default ephemeris
+### `set_default_ephemeris(...)` and `Ephemeris(...)` parameters
 
-The simplest path is to configure one process-wide default ephemeris.
-
-Replace the placeholder path with a real local kernel path before running the snippet.
+| Parameter | Default | Role |
+| --- | --- | --- |
+| `ephemeris` / `filepath` | *(required)* | One SPK file path, a sequence of SPK paths merged into one ephemeris graph, or (for `set_default_ephemeris`) an existing `Ephemeris` object. |
+| `load_window` | `"default"` | Inclusive `(t_start, t_end)` pair of scalar `TDBView` epochs restricting loaded SPK segments. `"default"` loads 1800 January 1 through 2200 January 1 TDB, and `None` loads the full kernel coverage. Keyword-only in `set_default_ephemeris(...)`, where it cannot be combined with an existing `Ephemeris` object. |
 
 ```python
 from difforb.spk import load_default_ephemeris, set_default_ephemeris
 
 set_default_ephemeris("/path/to/de441.bsp")
 eph = load_default_ephemeris()
+print("DE441 bodies (first 12):", eph.available_bodies[:12])
+print("DE441 total bodies:", len(eph.available_bodies))
 
-print(eph.available_bodies[:12])
-```
-
-```text title="Output"
-['VENUS BARYCENTER', 'VENUS', 'MERCURY BARYCENTER', 'MERCURY', 'EARTH BARYCENTER', 'EARTH', 'MOON', 'SOLAR SYSTEM BARYCENTER', 'SUN', 'PLUTO BARYCENTER', 'NEPTUNE BARYCENTER', 'URANUS BARYCENTER']
-```
-
-This list is the quickest way to check which names the loaded kernel graph actually exposes.
-
-`set_default_ephemeris(...)` accepts either:
-
-- one path string,
-- a list of SPK paths when you want to merge several kernels into one ephemeris graph,
-- or an already constructed `Ephemeris` object.
-
-For example:
-
-```python
 set_default_ephemeris([
     "/path/to/de441.bsp",
     "/path/to/sb441-n16.bsp",
 ])
+eph_merged = load_default_ephemeris()
+asteroids = [b for b in eph_merged.available_bodies if b in ("CERES", "VESTA", "PALLAS", "JUNO")]
+print("Merged total bodies:", len(eph_merged.available_bodies), "sample asteroids:", asteroids)
 ```
 
-If you want to restrict segment loading to one explicit `TDB` coverage window, build scalar `TDBView` endpoints and
-pass them through `load_window`:
-
-```python
-from difforb.core import Time
-from difforb.spk import set_default_ephemeris
-
-window_start = Time.from_tdb_jd(2460740.0, 0.0).tdb()
-window_end = Time.from_tdb_jd(2460742.0, 0.0).tdb()
-
-set_default_ephemeris(
-    "/path/to/de441.bsp",
-    load_window=(window_start, window_end),
-)
+```text title="Output"
+DE441 bodies (first 12): ['VENUS BARYCENTER', 'VENUS', 'MERCURY BARYCENTER', 'MERCURY', 'EARTH BARYCENTER', 'EARTH', 'MOON', 'SOLAR SYSTEM BARYCENTER', 'SUN', 'PLUTO BARYCENTER', 'NEPTUNE BARYCENTER', 'URANUS BARYCENTER']
+DE441 total bodies: 15
+Merged total bodies: 31 sample asteroids: ['CERES', 'JUNO', 'PALLAS', 'VESTA']
 ```
 
-DiffOrb preloads SPK ephemeris data from disk into memory to speed up later queries. This trades memory for speed. Use
-`load_window` to load only the time span needed by your task.
+Inspecting `eph.available_bodies` is the most reliable way to verify exact body spellings in your loaded kernels.
+DiffOrb uppercases input names internally. However, it does not invent aliases. For example, `"earth"`, `"sun"`, and
+`"mars barycenter"` match `EARTH`, `SUN`, and `MARS BARYCENTER`, while `"mars"` will only succeed if `MARS` itself is
+present in `available_bodies`.
 
-If you do not pass `load_window`, DiffOrb does not filter by time. The full time span of each loaded kernel can be used
-later. This is the simplest setup, but it can use much more memory when the kernel span is long and your task only
-needs a short interval.
+## 2. Query major-body states with `EphemerisBody`
 
-## 2. Build `EphemerisBody`
+`EphemerisBody` resolves one body from the active ephemeris, chains the required SPK segments back to the Solar System
+barycenter, and caches the segment path for fast repeated evaluation.
 
-`EphemerisBody` resolves one body through the default ephemeris and caches the loaded segment path.
+Call `.state(tdb, frame=..., sun=...)` with a `TDBView` (`t.tdb()`, not a bare `Time`, as described in
+[Time Objects and Scales](work-with-time-objects-and-scales.md)):
 
 ```python
+import numpy as np
+
 from difforb.body import EphemerisBody
 from difforb.core import HELIO_ICRS, Time
 
@@ -86,77 +74,54 @@ mars = EphemerisBody("mars barycenter")
 earth_bcrs = earth.state(t.tdb())
 mars_helio = mars.state(t.tdb(), frame=HELIO_ICRS, sun=sun)
 
-print("EARTH_BCRS_POS", earth_bcrs.pos)
-print("MARS_HELIO_POS", mars_helio.pos)
-print("EARTH_SEGMENTS", len(earth.segments))
+print("Earth BCRS pos (au):      ", np.round(np.asarray(earth_bcrs.pos), 8))
+print("Mars HELIO_ICRS pos (au): ", np.round(np.asarray(mars_helio.pos), 8))
+print("Earth merged SPK segments:", len(earth.segments))
 ```
 
 ```text title="Output"
-EARTH_BCRS_POS [-0.20158253  0.87956107  0.38147617]
-MARS_HELIO_POS [-0.53437915  1.37836443  0.64663682]
-EARTH_SEGMENTS 2
+Earth BCRS pos (au):       [-0.20158253  0.87956107  0.38147617]
+Mars HELIO_ICRS pos (au):  [-0.53437915  1.37836443  0.64663682]
+Earth merged SPK segments: 2
 ```
 
-Interpret these results as:
+Here `earth.state(t.tdb())` returns Earth's canonical barycentric state in BCRS, chained automatically over 2 SPK
+segments (`EARTH -> EARTH BARYCENTER -> SOLAR SYSTEM BARYCENTER`). Passing `frame=HELIO_ICRS, sun=sun` evaluates the
+native BCRS state and translates it to heliocentric ICRS.
 
-- `earth.state(...)` returns the Earth's canonical barycentric state in `BCRS`,
-- `mars.state(..., frame=HELIO_ICRS, sun=sun)` first evaluates the native `BCRS` state, then translates it to
-  heliocentric `ICRS`,
-- `len(earth.segments)` shows how many merged SPK path segments are active for this body in the current ephemeris.
+## 3. Restrict memory usage with `load_window` and explicit `Ephemeris`
 
-## 3. Match kernel names
+DiffOrb preloads SPK Chebyshev segments into memory to keep JAX evaluation fast. By default (`load_window="default"`),
+`Ephemeris` and `set_default_ephemeris` load 1800 January 1 through 2200 January 1 TDB to keep multi-millennium kernels
+such as DE441 compact in memory. Pass a narrower `load_window=(window_start, window_end)` (a pair of `TDBView` epochs
+with enough margin for light-time iteration and integration endpoints) for minimal memory footprint, or pass
+`load_window=None` if you need the full kernel span.
 
-DiffOrb uppercases the input name internally, but it does not invent aliases for you. In practice:
-
-- `"earth"` works because `EARTH` is available,
-- `"sun"` works because `SUN` is available,
-- `"mars barycenter"` works because `MARS BARYCENTER` is available,
-- `"mars"` is not a safe assumption unless that exact name appears in `available_bodies`.
-
-The most reliable workflow is:
-
-1. inspect `load_default_ephemeris().available_bodies`,
-2. choose one exact exposed name,
-3. reuse that spelling in `EphemerisBody(...)`.
-
-## 4. Use explicit `Ephemeris`
-
-If you do not want to rely on the process-wide default ephemeris, build an explicit `Ephemeris` object and pass it into
-each body.
+If you need multiple independent kernel configurations in one Python process without modifying the process-local
+default, construct an explicit `Ephemeris` and pass `eph=` directly to `EphemerisBody`:
 
 ```python
-from difforb.body import EphemerisBody
-from difforb.core import Time
 from difforb.spk import Ephemeris
 
 window_start = Time.from_tdb_jd(2460740.0, 0.0).tdb()
 window_end = Time.from_tdb_jd(2460742.0, 0.0).tdb()
 
-eph = Ephemeris(
-    "/path/to/de441.bsp",
-    load_window=(window_start, window_end),
-)
-earth = EphemerisBody("earth", eph=eph)
+eph_win = Ephemeris("/path/to/de441.bsp", load_window=(window_start, window_end))
+earth_win = EphemerisBody("earth", eph=eph_win)
+
+t_query = Time.from_tdb_jd(2460741.0, 0.0).tdb()
+print("Windowed Earth BCRS pos (au):", np.round(np.asarray(earth_win.state(t_query).pos), 8))
 ```
 
-This is useful when:
+```text title="Output"
+Windowed Earth BCRS pos (au): [-0.96719306  0.21829149  0.09481601]
+```
 
-- you want several ephemeris configurations in one process,
-- you are testing different kernel combinations side by side,
-- or you want to avoid hidden global state in a larger application.
+## See Also
 
-## Common Mistakes
-
-- `EphemerisBody.state(...)` expects a `TDBView`, not a raw `Time` object.
-- Use body names that actually appear in `available_bodies`.
-- `set_default_ephemeris(...)` is process-local to the current Python process. Separate worker processes or test runners must each set their own default ephemeris.
-- Reference-frame conversions that touch `SUN` or `EARTH` still need the corresponding ephemeris body objects.
-
-## Next Steps
-
-- Continue to [Transform State Between Frames](transform-state-between-frames.md) when you want to combine
-  SPK-backed bodies with arbitrary Cartesian states.
-- Continue to [Create A SmallBody From State Or Elements](create-a-smallbody-from-state-or-elements.md) when your target
-  object is not a major body from SPK.
-- Use the [SPK API](../api/spk.md) and [Body API](../api/body.md) for details on kernels and
-  ephemeris-backed bodies.
+- [Dynamical Models](../concepts/dynamical-models.md): perturbing-body ephemerides in the force model.
+- [Force Models and Dynamic Systems](configure-force-models-and-dynamic-systems.md): assembling standard, extended, and
+  custom dynamical systems.
+- [States and Frame Transformations](build-and-transform-states.md): frame conversions using SPK-backed Sun and Earth
+  bodies.
+- [SPK Ephemerides API](../api/spk.md) and [Body and Sites API](../api/body.md): exact signatures.

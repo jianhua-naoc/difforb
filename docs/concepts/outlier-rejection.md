@@ -1,37 +1,52 @@
 # Outlier Rejection
 
-Least squares is sensitive to outlying observations. A few bad observations can move the fitted orbit by a large
-amount. DiffOrb therefore uses the chi-square outlier rejection algorithm described by Carpino et al. (2003).[^carpino]
+Weighted least squares is sensitive to outliers (grossly erroneous observations). Even a small number of
+strongly biased measurements can significantly bias an estimated orbit away from the true trajectory. DiffOrb therefore
+adopts the iterative chi-square outlier-rejection algorithm of Carpino et al. (2003).[^carpino]
 
-Outlier rejection is applied around differential correction. The weighted least-squares solve is the inner loop, and
-outlier rejection is the outer loop. After each least-squares solution, DiffOrb updates the outlier set and solves the
-orbit again. The process stops when the outlier set no longer changes or when the configured pass limit is reached.
+Outlier rejection is applied iteratively around differential correction. After each converged weighted least-squares
+fit, every observation is tested with the rejection and recovery criteria. If the set of accepted observations
+changes, differential correction is repeated on the updated dataset. This iterative procedure terminates once the
+accepted observation set remains unchanged between consecutive iterations or a specified maximum number of iterations
+is reached.
 
-The rejection test uses fitted residuals, the adopted observation weights, and the local residual covariance. A large
-raw residual is not enough by itself. The residual must be large relative to the uncertainty used by the rejection test.
+## Statistical Criterion
 
-Optical observations are tested as two-component observations. Right ascension and declination are tested together.
-Radar delay and radar Doppler are tested as one-component observations.
+The rejection test combines each observation residual, its adopted measurement covariance, and the propagated orbit
+covariance at the observation epoch. A large raw residual alone is not sufficient for rejection. Instead, the residual
+is evaluated relative to its expected post-fit or out-of-sample residual covariance.
 
-DiffOrb uses separate rejection and recovery thresholds. Recovery uses a lower threshold than rejection, so an
-observation does not switch in and out of the fit because of a small numerical change near one threshold. By default,
-the rejection and recovery thresholds are \(\chi^2_{\mathrm{rej}} = 8\) and \(\chi^2_{\mathrm{rec}} = 7\) for
-two-dimensional optical observations, and \(\chi^2_{\mathrm{rej}} = 6\) and \(\chi^2_{\mathrm{rec}} = 5\) for
-one-dimensional radar observations.
+For an observation included in the fit, the expected post-fit residual covariance is reduced by the projected orbit
+covariance. This reduction reflects the leverage of the included observation on the estimated orbit, which absorbs part
+of its residual variance. For an excluded or previously rejected observation, the expected residual covariance is the
+sum of the measurement covariance and the projected orbit covariance. Consequently, excluded and rejected observations
+retain well-defined O−C residuals and chi-square statistics for diagnostic evaluation and potential recovery.
 
-Users may choose tighter or looser thresholds, disable automatic rejection, or manually mark observations as inliers or
-outliers. Outlier rejection is not a weight model. It excludes selected observations from the fit instead of changing
-the least-squares loss shape.
+Optical astrometry is tested jointly as a two-component vector in right ascension and declination. Radar delay and
+radar Doppler shift measurements are each tested as scalar (one-dimensional) observables.
 
-## Read Next
+## Rejection and Recovery Thresholds
 
-- Read [Differential Correction](differential-correction.md) for the inner least-squares solve.
-- Read [Weighting And Debiasing Models](weighting-and-debiasing-models.md) for the adopted uncertainties.
-- Use [Configure Outlier Rejection For Orbit Determination](../guides/configure-outlier-rejection-for-orbit-determination.md)
-  for policy setup.
-- Use [Inspect Differential Correction Results](../guides/inspect-differential-correction-results.md) for rejected
-  observations and rejection metrics.
-- Use the [Outlier Rejection API](../api/outlier-rejection.md) for symbol-level details.
+Separate thresholds govern rejection and recovery. The recovery threshold is set lower than the rejection threshold.
+This hysteresis prevents observations near the boundary from oscillating between accepted and rejected status on
+consecutive iterations.
+
+Two-dimensional optical observations and one-dimensional radar observations have different degrees of freedom.
+Therefore, each observation type uses its own rejection and recovery chi-square thresholds.
+
+## Distinction from Observation Weighting
+
+Outlier rejection is distinct from observation weighting. Observation weighting assigns inverse-variance weights to
+retained measurements in the quadratic least-squares objective. In contrast, outlier rejection determines which
+observations are included in the estimation.
+
+## See Also
+
+- [Differential Correction](differential-correction.md): weighted nonlinear least-squares estimation.
+- [Weighting and Debiasing Models](weighting-and-debiasing-models.md): adopted measurement uncertainties.
+- [Outlier Rejection (Guide)](../guides/configure-outlier-rejection-for-orbit-determination.md) and
+  [Observatory and Tracklet Residuals](../guides/analyze-residuals-by-observatory-and-tracklet.md): practical outlier
+  configuration and residual inspection.
 
 ## References
 

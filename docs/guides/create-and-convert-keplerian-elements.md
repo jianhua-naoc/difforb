@@ -1,18 +1,26 @@
-# Create And Convert Keplerian Elements
+# Keplerian Elements
 
-This guide shows how to create a `KepElement` from classical Keplerian elements, convert it to a Cartesian `State`, and recover elements from that state.
+Orbital catalogs and minor-planet databases typically publish osculating heliocentric Keplerian elements, while
+numerical integrators propagate barycentric Cartesian states. DiffOrb bridges both representations through `KepElement`
+(in the heliocentric ecliptic-of-J2000.0 frame) and `State`.
 
-For the model behind the element representation, read [Keplerian Elements](../concepts/keplerian-elements.md).
+## 1. Create elements from classical orbital parameters
 
-## Prerequisites
+`KepElement.from_classical(...)` accepts a `TDBView` epoch (`t.tdb()`), semimajor axis `a` in au, eccentricity `e`,
+and the 4 classical angles (`inc`, `node`, `peri`, `m`). Angles are interpreted in degrees by default.
 
-- Activate the project environment described in [Installation](../installation.md).
-- The example below does not need an SPK kernel because the Cartesian state stays in `HELIO_ECLIP_J2000`.
-- If you convert a state whose origin is not already heliocentric, `KepElement.from_state(...)` may need Sun or Earth ephemeris bodies for the origin translation.
+### `KepElement.from_classical(...)` parameters
 
-## 1. Create elements from the classical set
-
-`KepElement.from_classical(...)` accepts `tdb`, `a`, `e`, `inc`, `node`, `peri`, `m`, and `degrees`. Distance is in `au`. Angular inputs are in degrees by default. Pass `degrees=False` when the angular inputs are in radians.
+| Parameter | Default | Role |
+| --- | --- | --- |
+| `tdb` | *(required)* | `TDBView` epoch (`t.tdb()`). |
+| `a` | *(required)* | Semimajor axis in au. |
+| `e` | *(required)* | Orbital eccentricity. |
+| `inc` | *(required)* | Inclination (degrees if `degrees=True`, radians if `degrees=False`). |
+| `node` | *(required)* | Longitude of ascending node (degrees or radians). |
+| `peri` | *(required)* | Argument of perihelion (degrees or radians). |
+| `m` | *(required)* | Mean anomaly at `tdb` (degrees or radians). |
+| `degrees` | `True` | Interpret angular inputs in degrees (`True`) or radians (`False`). |
 
 ```python
 from difforb.core import KepElement, Time
@@ -29,78 +37,79 @@ elements = KepElement.from_classical(
     m=12.50,
 )
 
-print("ELEMENT_SHAPE", elements.shape)
-print("A_AU", float(elements.a))
-print("P_AU", float(elements.p))
+print(
+    f"Shape: {elements.shape}, a={float(elements.a):.6f} au, "
+    f"p={float(elements.p):.8f} au, perit_jd={float(elements.perit_jd):.6f}"
+)
 ```
 
 ```text title="Output"
-ELEMENT_SHAPE ()
-A_AU 2.31
-P_AU 2.21480721
+Shape: (), a=2.310000 au, p=2.21480721 au, perit_jd=2461915.351949
 ```
 
-The object stores `p`, not `a`. The `a` value printed above is a derived property.
+`KepElement` stores the semilatus rectum $p = a(1 - e^2)$ (2.21480721 au here) rather than $a$, which keeps the
+representation smooth for parabolic and hyperbolic orbits. The property `elements.a` derives the semimajor axis from
+$p$ and $e$, and `elements.perit_jd` gives the perihelion passage epoch in TDB JD (`NaN` for non-periodic orbits).
 
-## 2. Convert elements to a Cartesian state
+## 2. Convert elements to a Cartesian `State`
 
-`elements.state()` returns the canonical Cartesian boundary for `KepElement`: a heliocentric ecliptic-of-`J2000.0` state.
+Calling `elements.state()` transforms the osculating elements into their canonical Cartesian frame,
+`HELIO_ECLIP_J2000` (heliocentric ecliptic of J2000.0):
 
 ```python
 import numpy as np
 
 state = elements.state()
 
-print("STATE_FRAME", state.frame.name)
-print("POS_AU", np.array2string(np.asarray(state.pos), precision=8))
-print("VEL_AU_PER_D", np.array2string(np.asarray(state.vel), precision=8))
+print(f"Frame:      {state.frame.name}")
+print(f"Pos (au):   {np.array2string(np.asarray(state.pos), precision=8)}")
+print(f"Vel (au/d): {np.array2string(np.asarray(state.vel), precision=8)}")
 ```
 
 ```text title="Output"
-STATE_FRAME HELIO_ECLIP_J2000
-POS_AU [-1.82636537  0.18703007  0.28833235]
-VEL_AU_PER_D [-0.00225557 -0.01360199 -0.00050347]
+Frame:      HELIO_ECLIP_J2000
+Pos (au):   [-1.82636537  0.18703007  0.28833235]
+Vel (au/d): [-0.00225557 -0.01360199 -0.00050347]
 ```
 
-This state is suitable for state-vector inspection or for later conversion into another supported frame. It is not the canonical `BCRS` storage used by `SmallBody`.
+This Cartesian state can be inspected directly or transformed to `BCRS`, `HELIO_ICRS`, or `GCRS` (see
+[States and Frame Transformations](build-and-transform-states.md)).
 
-## 3. Recover elements from the state
+## 3. Recover elements from a Cartesian `State`
 
-Use `KepElement.from_state(...)` to convert a frame-aware Cartesian state back to elements. Because the `state` above is already `HELIO_ECLIP_J2000`, no ephemeris body is required.
+`KepElement.from_state(state, *, sun=None, earth=None)` converts any frame-aware Cartesian `State` back into
+osculating heliocentric Keplerian elements. Since `state` is already in `HELIO_ECLIP_J2000`, neither `sun` nor `earth`
+is required here. For any `State` not already in `HELIO_ECLIP_J2000` (including `HELIO_ICRS` and `HELIO_J2000`, since
+`State.to(...)` routes through `SSB`), pass keyword-only `sun=` (and `earth=` for `GCRS` inputs):
 
 ```python
 import jax.numpy as jnp
 
 recovered = KepElement.from_state(state)
 
-print("A_AU", float(recovered.a))
-print("E", float(recovered.e))
-print("INC_DEG", float(jnp.rad2deg(recovered.inc)))
-print("NODE_DEG", float(jnp.rad2deg(recovered.node)))
-print("PERI_DEG", float(jnp.rad2deg(recovered.peri)))
-print("M_DEG", float(jnp.rad2deg(recovered.m)))
-print("PERIOD_D", float(recovered.period))
+print(
+    f"Recovered: a={float(recovered.a):.6f} au, e={float(recovered.e):.6f}, "
+    f"inc={float(jnp.rad2deg(recovered.inc)):.6f} deg, "
+    f"node={float(jnp.rad2deg(recovered.node)):.6f} deg, "
+    f"peri={float(jnp.rad2deg(recovered.peri)):.6f} deg, "
+    f"M={float(jnp.rad2deg(recovered.m)):.6f} deg, "
+    f"period={float(recovered.period):.3f} d"
+)
 ```
 
 ```text title="Output"
-A_AU 2.3099999999999996
-E 0.20299999999999987
-INC_DEG 9.300000000000015
-NODE_DEG 67.7
-PERI_DEG 87.10000000000001
-M_DEG 12.499999999999995
-PERIOD_D 1282.378997727952
+Recovered: a=2.310000 au, e=0.203000, inc=9.300000 deg, node=67.700000 deg, peri=87.100000 deg, M=12.500000 deg, period=1282.379 d
 ```
 
-Small numerical differences are normal because the round trip goes through floating-point Cartesian conversion and anomaly conversion.
+All 6 classical elements recover their input values to machine precision, and `recovered.period` returns the Keplerian
+orbital period (1282.379 days). Note that stored angles on `KepElement` (`inc`, `node`, `peri`, `m`) are always in
+radians.
 
-## Use Radian Inputs
+## 4. Supply angular inputs in radians
 
-If your source data already uses radians, pass `degrees=False`.
+If your upstream data is already in radians, pass `degrees=False`:
 
 ```python
-import jax.numpy as jnp
-
 elements_rad = KepElement.from_classical(
     tdb=t.tdb(),
     a=2.31,
@@ -111,19 +120,23 @@ elements_rad = KepElement.from_classical(
     m=jnp.deg2rad(12.50),
     degrees=False,
 )
+
+print(f"Max state diff (deg vs rad): {float(jnp.max(jnp.abs(elements_rad.state().array - state.array))):.3e}")
 ```
 
-The stored object is equivalent to the degree-based construction above.
+```text title="Output"
+Max state diff (deg vs rad): 0.000e+00
+```
 
-## Common Mistakes
+Both construction paths produce bitwise-identical Cartesian states.
 
-- `KepElement.from_classical(...)` uses degrees for angular inputs unless `degrees=False`.
-- `KepElement.state()` returns `HELIO_ECLIP_J2000`, not `BCRS`.
-- `KepElement.from_state(...)` may require `sun=` or `earth=` when the input state must change origin before element extraction.
-- Classical element angles can be ill-conditioned near circular or zero-inclination cases.
+## See Also
 
-## Next Steps
-
-- Continue to [Create A SmallBody From State Or Elements](create-a-smallbody-from-state-or-elements.md) when the element set should become a propagated object.
-- Continue to [Transform State Between Frames](transform-state-between-frames.md) when you need to convert the Cartesian state to another supported frame.
-- Use the [Core API](../api/core.md) and [State API](../api/state.md) for details on `KepElement` and `State`.
+- [Keplerian Elements](../concepts/keplerian-elements.md): semilatus rectum parameterization and coordinate
+  singularities.
+- [SmallBody Initialization](create-a-smallbody-from-state-or-elements.md): initializing a `SmallBody` from
+  `KepElement`.
+- [States and Frame Transformations](build-and-transform-states.md): converting `elements.state()` into `BCRS`,
+  `HELIO_ICRS`, or `GCRS`.
+- [Keplerian Elements API](../api/core.md) and [State API](../api/state.md): all `KepElement` constructors (including
+  `from_true_anomaly` and `from_equinoctial`).

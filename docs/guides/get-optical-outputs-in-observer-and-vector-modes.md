@@ -1,123 +1,70 @@
-# Get Optical Outputs In Observer And Vector Modes
+# Optical and Vector Ephemerides
 
-This guide shows how to get DiffOrb optical outputs for one propagated target, one observer, and one set of observation times. It first gets the observer-mode outputs, then gets the vector-mode outputs.
+From one propagated `SmallBody`, `EphemerisGenerator` computes both **optical tables** (sky coordinates, topocentric
+pointing, and observing geometry) and **state vector tables** (geometric, astrometric, and apparent relative Cartesian
+states) using the same dense trajectory and one-way light-time solver.
 
-For the product correction levels, read [Ephemeris Products](../concepts/ephemeris-products.md). For the one-way
-light-time model, read [Light-Time Model](../concepts/light-time-model.md).
+!!! note
+    The examples below reuse the propagated `SmallBody` (`body`, spanning 2025 January 2 to 2025 February 15 TDB) from
+    [Orbit Propagation and Dense Trajectories](propagate-a-smallbody-and-evaluate-dense-trajectories.md). The
+    propagated span must extend earlier than `t_obs` by at least the one-way light time.
 
-## Prerequisites
+## 1. Build `EphemerisGenerator` and an optical table
 
-- Activate the project environment described in [Installation](../installation.md).
-- You need a local planetary SPK kernel. Replace the placeholder path in the snippet with a local file such as
-  `de441.bsp`.
-- The target must already have a propagated trajectory before `optical_table(...)` or `vector_table(...)` can
-  be called.
-- The propagated interval must cover the observation times and the earlier emission times used by the light-time
-  correction.
-- Ground observers also use the default Earth Orientation Parameters (`EOP`) data loaded through `difforb.core.eop`.
+Wrap the propagated `body` in `EphemerisGenerator`, choose an observing site (here Xinglong Observatory, code `"327"`), and
+define a 3-day grid of UTC receive epochs.
 
-## 1. Prepare inputs
+### `optical_table(...)` and `vector_table(...)` parameters
 
-This example uses one fixed `BCRS` state for `85472 Xizezong`, one ground observer at Xinglong Station (`327`), and
-three daily `UTC` epochs at `10:00`.
+| Method / Parameter | Default | Role |
+| --- | --- | --- |
+| `optical_table(t_obs, observer, ...)` | *(method)* | Compute astrometric and apparent RA/Dec, azimuth/elevation, range, elongation, phase angle, and magnitude. |
+| `apply_refraction` | `False` | Apply atmospheric refraction to ground-observer apparent sky coordinates and elevation (`optical_table` only). |
+| `weather` | `WeatherParams()` | Standard-atmosphere defaults, or custom `WeatherParams(temperature, pressure, humidity, wavelength)` used if `apply_refraction=True`. |
+| `vector_table(t_obs, observer, grid=False)` | *(method)* | Compute geometric, astrometric, and apparent relative state vectors and one-way light time. |
+| `grid` | `False` | `True` evaluates the Cartesian product over batched targets, epochs, and observers. |
 
 ```python
-import jax.numpy as jnp
+import numpy as np
 
-from difforb.body import Site, SmallBody
-from difforb.core import BCRS, State, Time
-from difforb.dynamics import DynamicSystem
-from difforb.spk import set_default_ephemeris
+from difforb.body import Site
+from difforb.core import Time
 from difforb.ephemeris import EphemerisGenerator
-from difforb.integrator import GaussRadauIntegrator
-
-planetary_kernel = "/path/to/your/de441.bsp"
-set_default_ephemeris(planetary_kernel)
-
-t0 = Time.from_tdb_jd(2461000.0, 0.5)
-state0 = State(
-    tdb=t0.tdb(),
-    pos=[1.685775738339898, -1.336388854313325, -0.2144927004440800],
-    vel=[0.008995712853117517, 0.006985684417802803, 0.004020851173846060],
-    frame=BCRS,
-)
-
-body = SmallBody.create(state0)
-force_model = DynamicSystem.from_standard_system().build_force_model()
-integrator = GaussRadauIntegrator(tol=1e-12)
-body = body.propagate(
-    t0.tdb(),
-    Time.from_utc_date(2025, 12, 10).tdb(),
-    force_model,
-    integrator,
-)
 
 observer = Site.from_code("327").require_ground()
-t_obs0 = Time.from_utc_date(2025, 11, 22, 10)
-t_obs = t_obs0 + jnp.arange(0.0, 3.0, 1.0)
+t_obs = Time.from_utc_date(2025, 1, 20, 10) + np.arange(0.0, 3.0, 1.0)
 
 generator = EphemerisGenerator(body)
-print(body.trajectory is not None)
-```
-
-```text title="Output"
-True
-```
-
-Now the target, observer, and time grid are ready.
-
-## 2. Get observer-mode outputs
-
-Use `optical_table(...)` to get the observer-mode outputs.
-
-```python
 optical = generator.optical_table(t_obs, observer)
 
-print("ASTROMETRIC0", float(optical.astrometric_ra[0]), float(optical.astrometric_dec[0]))
-print("APPARENT0", float(optical.apparent_ra[0]), float(optical.apparent_dec[0]))
-print("HORIZON0", float(optical.azimuth[0]), float(optical.elevation[0]))
-print("GEOMETRY0", float(optical.delta[0]), float(optical.elongation[0]))
+print(f"Astrometric RA/Dec (deg): {float(optical.astrometric_ra[0]):.6f}, {float(optical.astrometric_dec[0]):.6f}")
+print(f"Apparent RA/Dec (deg):    {float(optical.apparent_ra[0]):.6f}, {float(optical.apparent_dec[0]):.6f}")
+print(f"Azimuth / Elev (deg):     {float(optical.azimuth[0]):.6f}, {float(optical.elevation[0]):.6f}")
+print(f"Delta (au) / Elong (deg): {float(optical.delta[0]):.6f}, {float(optical.elongation[0]):.6f}")
 ```
 
 ```text title="Output"
-ASTROMETRIC0 299.83143836309944 -12.696409344776862
-APPARENT0 300.1892926316854 -12.626111083062122
-HORIZON0 213.35676005214424 30.540490936519447
-GEOMETRY0 2.4887786016308406 59.64009403170461
+Astrometric RA/Dec (deg): 319.857370, -8.821690
+Apparent RA/Dec (deg):    320.187462, -8.717794
+Azimuth / Elev (deg):     248.401903, 10.997608
+Delta (au) / Elong (deg): 3.103139, 20.258324
 ```
 
-The four output lines are, in order:
+All angular fields (`astrometric_ra`, `astrometric_dec`, `apparent_ra`, `apparent_dec`, `azimuth`, `elevation`,
+`elongation`, `phase_angle`) are returned in degrees, while `delta` and `r` are in au. For space-based observers,
+`azimuth` and `elevation` are `NaN`, while the sky coordinates and geometry values remain valid.
 
-- astrometric `RA/Dec` in degrees
-- apparent `RA/Dec` in degrees
-- topocentric `azimuth/elevation` in degrees
-- `delta` in `au` and `elongation` in degrees
+## 2. Enable atmospheric refraction and custom weather
 
-For a ground observer, you can also turn on atmospheric refraction:
-
-```python
-optical_refracted = generator.optical_table(
-    t_obs,
-    observer,
-    apply_refraction=True,
-)
-
-print("ELEVATION0_NOREFR", float(optical.elevation[0]))
-print("ELEVATION0_REFR", float(optical_refracted.elevation[0]))
-```
-
-```text title="Output"
-ELEVATION0_NOREFR 30.540490936519447
-ELEVATION0_REFR 30.567791484788568
-```
-
-These are observer-mode quantities. `azimuth/elevation` and refraction only make sense for ground observers. For a space
-observer, the main observer-mode outputs are `RA/Dec` and the auxiliary geometry values.
-
-If you want the refraction model to use your own weather inputs, pass a `WeatherParams` object:
+At low elevation (here 11.0 degrees above the horizon), atmospheric refraction noticeably lifts the apparent elevation.
+Setting `apply_refraction=True` enables the numerical refraction model, and passing `WeatherParams` lets you supply
+local observatory conditions (`temperature` in K, `pressure` in hPa/mb, `humidity` from 0 to 1, and `wavelength` in
+$\mu\mathrm{m}$):
 
 ```python
 from difforb.astrometry.reduction import WeatherParams
+
+opt_refr = generator.optical_table(t_obs, observer, apply_refraction=True)
 
 weather = WeatherParams(
     temperature=293.15,
@@ -125,68 +72,60 @@ weather = WeatherParams(
     humidity=0.4,
     wavelength=0.65,
 )
-
-optical_custom_weather = generator.optical_table(
+opt_custom = generator.optical_table(
     t_obs,
     observer,
     apply_refraction=True,
     weather=weather,
 )
 
-print("ELEVATION0_STD", float(optical_refracted.elevation[0]))
-print("ELEVATION0_CUSTOM", float(optical_custom_weather.elevation[0]))
+print(f"Elevation no refraction (deg):  {float(optical.elevation[0]):.6f}")
+print(f"Elevation std refraction (deg): {float(opt_refr.elevation[0]):.6f}")
+print(f"Elevation custom weather (deg): {float(opt_custom.elevation[0]):.6f}")
 ```
 
 ```text title="Output"
-ELEVATION0_STD 30.567791484788568
-ELEVATION0_CUSTOM 30.56582290574301
+Elevation no refraction (deg):  10.997608
+Elevation std refraction (deg): 11.077943
+Elevation custom weather (deg): 11.072077
 ```
 
-Here `temperature` is in `K`, `pressure` is in `mb` (`hPa`), `humidity` is a fraction from `0` to `1`, and `wavelength`
-is in `um`. The `weather` argument only matters when `apply_refraction=True` for a ground observer.
+Standard atmospheric refraction raises the apparent elevation by 0.080 degrees (about 4.8 arcmin) at this 11-degree
+elevation, while the warmer, lower-pressure local weather parameters reduce that shift by 0.006 degrees (21 arcsec).
+Note that `weather` is applied only if `apply_refraction=True` for a ground observer.
 
-## 3. Get vector-mode outputs
+## 3. Compute geometric, astrometric, and apparent state vectors
 
-Use `vector_table(...)` to get the vector-mode outputs.
+Calling `generator.vector_table(t_obs, observer)` returns the one-way light time (in days) together with relative
+target-observer Cartesian states at all 3 Horizons-style reduction levels:
 
 ```python
-import numpy as np
-
 vectors = generator.vector_table(t_obs, observer)
 
-print("LT0", float(vectors.light_time[0]))
-print("GEOM_POS0", np.asarray(vectors.geometric.pos[0], dtype=float))
-print("ASTRO_POS0", np.asarray(vectors.astrometric.pos[0], dtype=float))
-print("APP_POS0", np.asarray(vectors.apparent.pos[0], dtype=float))
+print(f"One-way light time (days): {float(vectors.light_time[0]):.9f}")
+print("Geometric pos (au):  ", np.round(np.asarray(vectors.geometric.pos[0]), 8))
+print("Astrometric pos (au):", np.round(np.asarray(vectors.astrometric.pos[0]), 8))
+print("Apparent pos (au):   ", np.round(np.asarray(vectors.apparent.pos[0]), 8))
 ```
 
 ```text title="Output"
-LT0 0.01437398668065527
-GEOM_POS0 [ 1.20789906 -2.10610479 -0.54693846]
-ASTRO_POS0 [ 1.20777076 -2.10620599 -0.54699638]
-APP_POS0 [ 1.20765762 -2.10627137 -0.54699444]
+One-way light time (days): 0.017922237
+Geometric pos (au):   [ 2.34425241 -1.97676764 -0.47582349]
+Astrometric pos (au): [ 2.34410777 -1.97690469 -0.4758972 ]
+Apparent pos (au):    [ 2.34391584 -1.97711331 -0.47597586]
 ```
 
-Here `light_time` is in days. The three position vectors are in `au`.
+Apparent vectors and apparent sky coordinates differ in reduction level: `vectors.apparent` applies one-way light time
+and stellar aberration in ICRS, while `optical.apparent_ra` and `optical.apparent_dec` additionally include solar
+gravitational light deflection, rotation to the true equator and equinox of date, and optional atmospheric refraction.
 
-The `apparent` vector is not the same as the apparent `RA/Dec` from `optical_table(...)`. It includes the
-one-way light-time correction and stellar aberration. It does not rotate the direction to the true equator and equinox
-of date.
+## See Also
 
-For the full model behind this difference,
-see [Ephemeris Products](../concepts/ephemeris-products.md).
-
-## Common Mistakes
-
-- `body.trajectory` must be ready before either optical method can run.
-- The propagated interval must cover both the observation times and the earlier emission times.
-- `azimuth/elevation` only make sense for ground observers.
-- `weather` only affects the result when `apply_refraction=True` for a ground observer.
-- The `apparent` vector is not the same as the apparent `RA/Dec` from `optical_table(...)`.
-
-## Next Steps
-
-- Continue to [Propagate A SmallBody And Evaluate Dense Trajectories](propagate-a-smallbody-and-evaluate-dense-trajectories.md) if you want the propagation setup by itself.
-- Read [Ephemeris Products](../concepts/ephemeris-products.md) if you want the definitions of geometric, astrometric,
-  and apparent optical quantities.
-- Use the [Ephemeris API](../api/ephemeris.md) for details on optical and vector tables.
+- [Ephemeris Products](../concepts/ephemeris-products.md) and [Light-Time Model](../concepts/light-time-model.md):
+  geometric, astrometric, and apparent reduction levels.
+- [Planetary Radar Ephemerides](get-radar-outputs-in-monostatic-and-bistatic-geometry.md): two-way radar delay,
+  Doppler shift, and pointing.
+- [Elements, Apsides, and Close Approaches](elements-apsides-and-close-approaches.md): osculating elements and orbital
+  events.
+- [Ephemeris Products Workflow](../workflows/ephemeris-products-workflow.md): 10-year multi-product pipeline.
+- [Ephemeris Products API](../api/ephemeris.md): complete signatures of `OpticalTable` and `VectorTable`.

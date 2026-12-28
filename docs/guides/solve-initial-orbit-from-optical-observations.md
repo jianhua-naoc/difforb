@@ -1,102 +1,138 @@
-# Solve Initial Orbit From Optical Observations
+# Initial Orbit Determination
 
-This guide shows how to run `IODSolver` on one observation file. The result is an initial guess for differential correction.
+Differential correction requires an initial orbit already close enough to the true trajectory for nonlinear least
+squares to converge. In DiffOrb, `OrbitEstimator.iod(...)` computes that initial orbit directly from short-arc optical
+astrometry using the Double-r iteration method, demonstrated below on **2025 BC10**.
 
-## Prerequisites
+!!! note
+    The examples below require `de441.bsp`, `sb441-n16.bsp`, and a local ADES `.psv` file containing at least 3 optical
+    observations (see [Loading and Filtering Observations](load-observations.md)). Radar observations may be present in the
+    file, though initial orbit determination uses only optical observations.
 
-- Activate the project environment described in [Installation](../installation.md).
-- Prepare one local observation file. You can create it with [Load Online Observations From MPC And JPL](load-online-observations-from-mpc-and-jpl.md). Then reopen it with [Load Local ADES Observations](load-local-ades-observations.md).
-- Configure a planetary SPK kernel that covers the observation arc.
-- The file must contain at least three optical observations. Radar observations can be present. `IODSolver` does not use them.
+## 1. Load observation data and build `OrbitEstimator`
 
-For how IOD fits into orbit determination, read [Initial Orbit Determination](../concepts/initial-orbit-determination.md).
-
-## 1. Load observations and set the ephemeris
-
-Use one local observation file and one planetary SPK kernel. Replace both paths with files that exist on your machine.
+Register the planetary SPK kernel, load the observation data, and create an `OrbitEstimator`. Even though Double-r IOD
+itself uses a two-body dynamical approximation, calling `estimator.iod(...)` reuses the same estimator object that will
+later run full-force differential correction:
 
 ```python
 from difforb.astrometry import load_local_observations
+from difforb.dynamics import DynamicSystem
+from difforb.od import OrbitEstimator
 from difforb.spk import set_default_ephemeris
 
-observation_file = "/path/to/2025_BC10-online.psv"
-planetary_kernel = "/path/to/de441.bsp"
+set_default_ephemeris([
+    "/path/to/de441.bsp",
+    "/path/to/sb441-n16.bsp",
+])
 
-set_default_ephemeris(planetary_kernel)
-obs = load_local_observations(observation_file)
+obs = load_local_observations("/path/to/2025_BC10.psv")
+force_model = DynamicSystem.from_extended_system().build_force_model()
+estimator = OrbitEstimator(force_model=force_model)
 
-print("NAME", obs.name)
-print("N_OBS", len(obs))
-print("N_OPTICAL", obs.num_optical)
-print("N_RADAR", obs.num_radar)
-```
-
-## 2. Run `IODSolver`
-
-`IODSolver` uses the Double-r method for each candidate observation triplet.
-
-The `IODSolver(...)` constructor controls the Double-r iteration:
-
-- `max_iters`: the maximum number of Newton updates for each candidate triplet.
-- `tol`: the convergence threshold for the final angular residual norm, in radians.
-
-`IODSolver.solve(...)` then samples candidate observation triplets inside a time window. Its main arguments are:
-
-- `data`: the `ObservationData` object. `IODSolver` uses optical observations from it. Radar observations are ignored.
-- `arc_days`: the width of the optical sampling window in days. The window is centered on the middle sorted optical observation. If the window has fewer than three observations, the solver uses the full filtered optical arc.
-- `max_candidates`: the number of candidate triplets to sample and solve.
-- `init_rho`: the initial line-of-sight range guesses for the Double-r iteration. The two values are for the first and third observations in each triplet, in `au`. The default is `(1.0, 1.0)`.
-
-`IOD` uses a two-body model, so `arc_days` should stay short. The default is `1.0` day. Increase it only when the short window does not provide enough useful triplets.
-
-Most runs only need to set `data`, `arc_days`, and `max_candidates`.
-
-```python
-from difforb.od import IODSolver
-
-iod = IODSolver(max_iters=20, tol=1e-8)
-iod_result = iod.solve(
-    obs,
-    arc_days=1.0,
-    max_candidates=3,
-)
-
-initial_orbit = iod_result.initial_orbit
-
-print("IOD_ERR_RAD", f"{iod_result.err:.6e}")
-print("IOD_ITER", int(iod_result.iter_num))
-print("USED_INDICES", iod_result.used_indices.tolist())
-print("EPOCH_TDB_JD", f"{float(initial_orbit.tdb.jd):.9f}")
-print("FRAME", initial_orbit.frame.name)
-print("POS_AU", [round(float(x), 9) for x in initial_orbit.pos.tolist()])
-print("VEL_AU_PER_D", [round(float(x), 9) for x in initial_orbit.vel.tolist()])
+print(obs)
+print(estimator)
 ```
 
 ```text title="Output"
-IOD_ERR_RAD 3.302645e-06
-IOD_ITER 20
-USED_INDICES [380, 385, 390]
-EPOCH_TDB_JD 2460762.500000000
-FRAME BCRS
-POS_AU [-1.003974355, -0.121002875, -0.05077215]
-VEL_AU_PER_D [0.002948315, -0.015542008, -0.006814519]
+<ObservationData name='2025 BC10' num_observations=807 num_optical=799 num_radar=8 ut_start_jd=2460704.063582176 ut_end_jd=2460771.777673148 optical_shape=(799,) radar_shape=(8,)>
+<OrbitEstimator orbit_representation=BCRS weight_policy=VFCC17 debias_policy=Eggl outlier_policy=CarpinoOutlierPolicy has_prior=False>
 ```
 
-`used_indices` contains `input_index` values from the original observation file. Keep these values if you need to inspect the rows used for the initial guess.
+Here `sun` and `earth` are omitted from `OrbitEstimator`. DiffOrb resolves both automatically from the default
+ephemeris.
 
-## Verification
+## 2. Run `estimator.iod(...)`
 
-The output above used a local `2025_BC10-online.psv` file saved from the online loader and a local `de441.bsp` kernel. Small numerical differences can appear with different JAX, XLA, or dependency versions.
+`estimator.iod(...)` selects a short optical window centered near the middle of the sorted optical observations, draws
+candidate triplets, solves the Double-r boundary-value problem for each triplet in parallel, and evaluates every
+candidate over all optical observations inside the window.
 
-## Common Mistakes
+### `OrbitEstimator.iod(...)` parameters
 
-- Do not use the IOD result as the final fitted orbit. It is only an initial guess.
-- `IODSolver` uses only optical observations. Radar rows are used later in differential correction.
-- A shorter `arc_days` can fail if the time window has fewer than three optical observations.
+| Parameter | Default | Role |
+| --- | --- | --- |
+| `observations` | *(required)* | `ObservationData` containing at least 3 optical observations. |
+| `arc_days` *(keyword-only)* | `1.0` | Width of the optical sampling window in days. If fewer than 3 observations fall inside, the full optical arc is used. |
+| `max_candidates` *(keyword-only)* | `10` | Number of candidate triplets sampled and evaluated in parallel. |
+| `initial_rho` *(keyword-only)* | `(1.0, 1.0)` | Initial topocentric distance guesses $(\rho_1, \rho_3)$ in au for the first and third triplet epochs. |
+| `max_iters` *(keyword-only)* | `30` | Maximum Double-r iterations allowed for each candidate triplet. |
+| `tol` *(keyword-only)* | `1e-10` | Convergence tolerance for the Double-r residual norm in radians. |
+| `seed` *(keyword-only)* | `116` | Random seed controlling candidate triplet sampling inside the optical window. |
 
-## Next Steps
+Since Double-r IOD assumes unperturbed two-body motion over optical observations only, `arc_days` should stay short
+(typically 1 to 5 days for near-Earth asteroids). If fewer than 3 optical observations fall inside `arc_days`, DiffOrb falls
+back to the full optical arc, where the two-body approximation becomes inaccurate over multi-month spans. Always refine `iod_result.orbit`
+with full-force differential correction before generating ephemerides or uncertainties:
 
-- Continue to [Run Differential Correction From An Initial Orbit](run-differential-correction-from-an-initial-orbit.md).
-- Read [Light-Time Model](../concepts/light-time-model.md) for the one-way optical light-time model used by optical
-  predictions.
-- Read the [OD API](../api/od.md) for parameter-level details.
+```python
+import numpy as np
+
+iod_result = estimator.iod(obs, arc_days=1.0, max_candidates=10)
+initial_orbit = iod_result.orbit
+
+print(iod_result.report())
+print()
+print(f"Window RMS (rad):  {float(iod_result.score):.6e}")
+print(f"Window RMS (asec): {np.rad2deg(float(iod_result.score)) * 3600.0:.3f}")
+print(f"Iterations:        {int(iod_result.iterations)}")
+print(f"Triplet indices:   {iod_result.triplet_indices.tolist()}")
+```
+
+```text title="Output"
+Initial Orbit Determination (Double-r)
+  Epoch (TDB JD):  2460762.500000
+  Frame:           BCRS
+  Window RMS:      16.039 arcsec (7.776e-05 rad)
+  Triplet indices: [379, 385, 388]
+  Position (au):   [-1.10516994 -0.13507467 -0.03985844]
+  Velocity (au/d): [ 0.0109058  -0.01209867 -0.00624642]
+
+Window RMS (rad):  7.776028e-05
+Window RMS (asec): 16.039
+Iterations:        30
+Triplet indices:   [379, 385, 388]
+```
+
+## 3. Inspect the winning triplet in the original observation data
+
+`IODResult` is immutable and exposes 4 core attributes together with a `report()` method:
+
+- `orbit`: initial `State` in BCRS, ready to pass directly as `initial_orbit=` to `estimator.fit(...)`.
+- `score`: optical angular RMS residual in radians over the sampling window for the winning candidate.
+- `iterations`: number of batched Double-r iterations executed. Since Double-r iterates all candidate triplets as one
+  batch, `iterations` reaches `max_iters` (30) if any poor candidate fails to reach `tol`, even if the winning triplet
+  has already converged.
+- `triplet_indices`: stable `indices` of the 3 observations that produced `orbit`.
+- `report()`: formatted text summary (also returned by `str(iod_result)`).
+
+Using `obs.select(iod_result.triplet_indices)`, we can check the exact observation epochs and observatories that formed
+the winning triplet:
+
+```python
+triplet_obs = obs.select(iod_result.triplet_indices)
+for i in range(triplet_obs.num_optical):
+    print(
+        f"  id={int(triplet_obs.optical.indices[i]):3d}  "
+        f"utc={triplet_obs.optical.t[i].ut.iso_string}  "
+        f"obs={triplet_obs.optical.rx_codes[i]}"
+    )
+```
+
+```text title="Output"
+  id=379  utc=2025-03-27 21:48:36.863  obs=168
+  id=385  utc=2025-03-27 22:09:17.000  obs=K87
+  id=388  utc=2025-03-27 22:26:45.000  obs=D69
+```
+
+Here 3 observations from observatories `168`, `K87`, and `D69` spanning 38 minutes produce a 16.0 arcsec two-body fit
+inside the 1-day window. That accuracy is too coarse for final astrometry or radar pointing. However, it is sufficient
+to start full-arc differential correction reliably.
+
+## See Also
+
+- [Initial Orbit Determination](../concepts/initial-orbit-determination.md) and
+  [Light-Time Model](../concepts/light-time-model.md): Double-r formulation and one-way optical light time.
+- [Differential Correction](run-differential-correction-from-an-initial-orbit.md): refining `iod_result.orbit` with
+  optical and radar observations, or running automatic IOD and staged fitting in a single `estimator.fit(...)` call.
+- [Orbit Determination API](../api/od.md): exact signatures of `OrbitEstimator.iod(...)` and `IODResult`.

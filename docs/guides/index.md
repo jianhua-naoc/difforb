@@ -1,66 +1,92 @@
 # Guides
 
-Guides show how to use the common DiffOrb APIs for one task at a time. Use them when you want concrete examples for creating objects, loading data, propagating orbits, generating ephemerides, or running solvers.
+Guides walk through DiffOrb tasks one focused step at a time, with runnable Python examples and real outputs covering
+time systems, reference frames, force models, numerical propagation, ephemerides, observation data, and orbit
+determination.
 
-[Concepts](../concepts/index.md) explain the models behind those tasks. [Workflows](../workflows/index.md) show full runs.
+Read [Concepts](../concepts/index.md) for the physical and mathematical models behind these tasks, and
+[Workflows](../workflows/index.md) for full end-to-end pipelines.
 
-## Time And Epochs
+## Time and Earth Orientation
 
-- [Configure Earth Orientation Data](configure-earth-orientation-data.md): check the local `EOP` file, refresh it when network access is available, and verify one modern epoch.
-- [Create And Convert Time Objects](create-and-convert-time-objects.md): build `Time` objects from calendar dates or split Julian dates, inspect their fields, batch them, and shift them by uniform intervals.
-- [Convert Between UTC, TT, TDB, UT1](convert-between-utc-tt-tdb-ut1.md): derive the main time-scale views from one epoch, measure offsets, and apply the topocentric `TDB - TT` correction.
+- [Earth Orientation Data (EOP)](configure-earth-orientation-data.md): check local EOP coverage, refresh the IERS file,
+  and verify interpolated EOP values at one modern epoch.
+- [Time Objects and Scales](work-with-time-objects-and-scales.md): construct `Time` objects, convert among `UTC`,
+  `TAI`, `TT`, `UT1`, and geocentric or topocentric `TDB`, format strings, batch epochs, and shift by SI intervals.
+- [Earth Rotation Matrices](get-earth-rotation-quantities-and-matrices.md): read polar-motion coordinates, celestial
+  pole offsets, `ERA`, and CIO-based and equinox-based rotation matrices from `Time`.
 
-## Ephemerides And Bodies
+## States, Elements, and Sites
 
-- [Load SPK Kernels And Query Major Bodies](load-spk-kernels-and-query-major-bodies.md): configure the default ephemeris, inspect available body names, and query major-body states.
-- [Create And Convert Keplerian Elements](create-and-convert-keplerian-elements.md): build `KepElement` objects, convert them to Cartesian states, and round-trip them back to elements.
-- [Create A SmallBody From State Or Elements](create-a-smallbody-from-state-or-elements.md): initialize `SmallBody` objects from Cartesian states or Keplerian elements and verify the stored canonical orbit.
+- [States and Frame Transformations](build-and-transform-states.md): construct scalar and batched `State` objects and
+  convert among `BCRS`, `HELIO_ECLIP_J2000`, `HELIO_ICRS`, and `GCRS`.
+- [Keplerian Elements](create-and-convert-keplerian-elements.md): construct `KepElement` from classical parameters,
+  convert to `HELIO_ECLIP_J2000`, and recover osculating elements.
+- [Ground and Space Sites](create-ground-and-space-sites.md): construct fixed ground, roving ground, and space-based
+  `Site` objects and evaluate them in `GCRS`.
 
-## States And Frames
+## Dynamics and Propagation
 
-- [Build State From Cartesian Data](build-state-from-cartesian-data.md): create a `State` from canonical Cartesian data and inspect its stacked array form.
-- [Transform State Between Frames](transform-state-between-frames.md): convert a `State` between reference frames and roundtrip the result.
-
-## Observer Geometry
-
-- [Get Earth Rotation Quantities And Matrices](get-earth-rotation-quantities-and-matrices.md): read polar-motion coordinates, the Earth Rotation Angle, the `CIO`-based matrices, and the equinox-based matrices from one `Time` object.
-- [Create A Ground Site And Get Its GCRS State](create-a-groundsite-and-get-its-gcrs-state.md): create a ground observer from codes, geodetic coordinates, or geocentric constants and evaluate it in canonical `GCRS`.
-- [Create A Space Site And Reuse Its GCRS State](create-a-spacesite-and-reuse-its-gcrs-state.md): create a space observer from a canonical `GCRS` state and reuse it through the site API.
-
-## Dynamics And Propagation
-
-- [Configure Force Models And Dynamic Systems](configure-force-models-and-dynamic-systems.md): build the standard major-body system, the extended system with asteroid perturbers, or one custom `ForceModel` with explicit gravity and non-gravitational terms.
-- [Propagate A SmallBody And Evaluate Dense Trajectories](propagate-a-smallbody-and-evaluate-dense-trajectories.md): propagate one `SmallBody`, check trajectory coverage, and query interpolated `BCRS` states inside the solved interval.
+- [SPK Kernels and Major Bodies](load-spk-kernels-and-query-major-bodies.md): register SPK kernels, query major-body
+  states in `BCRS` and `HELIO_ICRS`, and restrict memory with `load_window`.
+- [SmallBody Initialization](create-a-smallbody-from-state-or-elements.md): initialize `SmallBody` from a Cartesian
+  `State` or `KepElement` and verify canonical `BCRS` storage.
+- [Force Models and Dynamic Systems](configure-force-models-and-dynamic-systems.md): build the standard or extended
+  dynamical system or compose a custom `ForceModel` with gravitational and non-gravitational terms.
+- [Adaptive Gauss-Radau Integrator](configure-gauss-radau-integrator.md): choose collocation order, double precision
+  (`"f64"`) or double-double precision (`"d64"`), step-size control mode, and buffer capacity.
+- [Orbit Propagation and Dense Trajectories](propagate-a-smallbody-and-evaluate-dense-trajectories.md): propagate a
+  `SmallBody`, verify trajectory coverage, and sample interpolated `BCRS` states.
 
 ## Ephemeris Products
 
-- [Get Optical Outputs In Observer And Vector Modes](get-optical-outputs-in-observer-and-vector-modes.md): sample observer-mode optical outputs and vector-mode relative states from one propagated target, one observer, and one observation-time grid.
-- [Get Radar Outputs In Monostatic And Bistatic Geometry](get-radar-outputs-in-monostatic-and-bistatic-geometry.md): sample 2025 BC10 radar delay and Doppler predictions at DSS-14 and compare them with JPL radar astrometry records.
+- [Optical and Vector Ephemerides](get-optical-outputs-in-observer-and-vector-modes.md): compute optical astrometric
+  and apparent sky coordinates with optional atmospheric refraction alongside state vector tables.
+- [Planetary Radar Ephemerides](get-radar-outputs-in-monostatic-and-bistatic-geometry.md): compute monostatic and
+  bistatic radar delay, Doppler shift, and transmit-epoch pointing for **2025 BC10**.
+- [Elements, Apsides, and Close Approaches](elements-apsides-and-close-approaches.md): extract osculating-element
+  tables and locate perihelion passages and planetary close approaches from a dense trajectory.
 
-## Observation Preparation
+## Observation Data
 
-- [Load Online Observations From MPC And JPL](load-online-observations-from-mpc-and-jpl.md): fetch online observations and save them to a local ADES PSV file.
-- [Load Local ADES Observations](load-local-ades-observations.md): reopen that PSV file or another local ADES PSV file and inspect the mixed rows.
-- [Choose And Override Observation Weights](choose-and-override-observation-weights.md): compare `VFCC17` with reported ADES uncertainties and add row-level overrides.
-- [Inspect Optical Debias Corrections](inspect-optical-debias-corrections.md): run the Eggl model and inspect row-level optical corrections.
+- [Loading and Filtering Observations](load-observations.md): download optical and radar observation data from MPC
+  and JPL, save and reload local ADES `.psv` files, inspect `indices`, and filter, group, combine, or replace observations.
+- [Observation Weighting](choose-and-override-observation-weights.md): compare `VFCC17`, `ADES`, and comet weighting
+  policies and apply per-observation overrides with `InteractiveWeightPolicy`.
+- [Optical Debiasing](inspect-optical-debias-corrections.md): evaluate catalog-level (`EgglDebiasPolicy`) and
+  observatory-level (`ObservatoryDebiasPolicy`) debiasing and isolate individual components.
 
 ## Orbit Determination
 
-- [Solve Initial Orbit From Optical Observations](solve-initial-orbit-from-optical-observations.md): run `IODSolver` on optical observations and inspect the initial guess.
-- [Configure Outlier Rejection For Orbit Determination](configure-outlier-rejection-for-orbit-determination.md): configure automatic chi-square rejection and manual inlier/outlier settings.
-- [Run Differential Correction From An Initial Orbit](run-differential-correction-from-an-initial-orbit.md): run one `DCSolver` solve from an initial guess and inspect convergence.
-- [Run Integrated Orbit Determination With ODSolver](run-integrated-orbit-determination-with-odsolver.md): run IOD and staged differential correction through one solver, including `IODStrategy` and `DCStrategy`.
-- [Inspect Differential Correction Results](inspect-differential-correction-results.md): read the fitted orbit, RMS, covariance status, and inlier counts.
-- [Analyze Residuals By Station And Tracklet](analyze-residuals-by-station-and-tracklet.md): join residuals back to observations and analyze station or tracklet diagnostics.
-- [Estimate Nongravitational Parameters In Differential Correction](estimate-nongravitational-parameters-in-differential-correction.md): add estimated force-model parameters and read them from `DCResult`.
-- [Estimate A Comet Photocenter Offset In Differential Correction](estimate-comet-photocenter-offset.md): estimate a global optical `S0` parameter and read it from `DCResult`.
+- [Initial Orbit Determination](solve-initial-orbit-from-optical-observations.md): compute a Double-r initial orbit
+  with `OrbitEstimator.iod(...)` and inspect `IODResult`.
+- [Differential Correction](run-differential-correction-from-an-initial-orbit.md): configure `OrbitEstimator`, run
+  explicit or automatic staged `fit(...)` with `LevenbergMarquardt`, choose `epoch` and `orbit_representation`, and
+  compile the solver loop with `solver_jit=True`.
+- [Inspecting Fit Results](inspect-differential-correction-results.md): check `fit.history` and covariance health, read
+  formal and posterior uncertainties, and propagate fitted orbits to ephemerides.
+- [Observatory and Tracklet Residuals](analyze-residuals-by-observatory-and-tracklet.md): filter `fit.residuals`, aggregate
+  observatory and tracklet statistics, and evaluate newly arrived observations.
+- [Outlier Rejection](configure-outlier-rejection-for-orbit-determination.md): configure immutable
+  `CarpinoOutlierPolicy` thresholds, manual `force_outliers` and `force_inliers` overrides, and single-fit overrides.
+- [Non-Gravitational Parameters](estimate-nongravitational-parameters-in-differential-correction.md): estimate Marsden or
+  Yarkovsky non-gravitational parameters jointly with the orbit.
+- [Comet Photocenter Offset](estimate-comet-photocenter-offset.md): estimate a global optical `S0` photocenter offset
+  with `OrbitEstimator`.
+- [Refitting and Solution Comparison](refit-and-compare-orbit-solutions.md): compute alternative fits with
+  `fit.refit(...)`, compare states and future ephemerides with `OrbitComparison`, and evaluate solutions on held-out
+  observations.
+- [Priors and Differentiable Posteriors](use-priors-and-differentiable-posteriors.md): regularize parameters with
+  `GaussianPrior`, run sequential updates with `fit.prior(...)`, and export `OrbitPosterior` for gradient-based
+  sampling.
 
-## Shared Patterns
+## Vectorization
 
-- [Use Batch Inputs Across DiffOrb APIs](use-batch-inputs-across-difforb-apis.md): build batched objects, inspect batch shapes, slice rows, and choose point-wise or grid calls.
+- [Batch Inputs and Grid Evaluation](use-batch-inputs-across-difforb-apis.md): understand DiffOrb PyTree shapes and
+  `batch_shared` metadata, build batched objects, slice rows, and choose point-wise or grid evaluation.
 
-## When To Leave The Guides
+## Where to Go Next
 
-- Go back to [Concepts](../concepts/index.md) when you need the rules behind a task.
-- Move forward to [Workflows](../workflows/index.md) when you need a multi-stage workflow such as ephemeris generation or orbit determination.
-- Use the [API](../api/index.md) pages when you need exact arguments and return fields.
+- [Concepts](../concepts/index.md): physical and mathematical models behind each task.
+- [Workflows](../workflows/index.md): end-to-end ephemeris and orbit-determination pipelines.
+- [API](../api/index.md): exact class signatures and return fields.

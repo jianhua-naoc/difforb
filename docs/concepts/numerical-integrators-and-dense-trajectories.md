@@ -1,59 +1,87 @@
-# Numerical Integrators And Dense Trajectories
+# Numerical Integrators and Dense Trajectories
 
-DiffOrb propagates a small-body state by solving an ordinary differential equation. The state is a Cartesian position
-and velocity in `BCRS`. The independent variable is `TDB`.
+DiffOrb propagates a small-body orbit by integrating the second-order equations of motion
 
-## Core Model
+\[
+\ddot{\boldsymbol{r}} = \boldsymbol{a}(\boldsymbol{r}, \dot{\boldsymbol{r}}, t)
+\]
 
-A force model gives acceleration. A numerical integrator advances the target position and velocity through time.
+in Barycentric Celestial Reference System (BCRS) Cartesian coordinates as a function of Barycentric Dynamical Time
+(TDB). Integration proceeds forward and backward from the reference epoch using accelerations supplied by the dynamical
+model.
 
-Position is in `au`. Velocity is in `au / day`. Acceleration is in `au / day^2`.
+## Adaptive Gauss-Radau Integrator
 
-## Supported Integrators
+DiffOrb uses an adaptive, arbitrary-odd-order, dual-precision Gauss-Radau collocation integrator (denoted GR-\(N\),
+where \(N = 2m + 1 \ge 7\) is the collocation order), based on Everhart's formulation and the IAS15
+scheme.[^everhart][^rein-spiegel] Over each integration step, the acceleration is approximated by an interpolating
+polynomial sampled at Gauss-Radau collocation nodes. This formulation integrates the second-order orbital equations
+directly without reducing them to a first-order system. Higher odd collocation orders reduce local truncation error and
+permit longer step sizes along smooth orbital arcs.
 
-DiffOrb defines an abstract `NumericalIntegrator` base class with one built-in integrator family:
+Adaptive step-size control estimates the local truncation error from the highest-order term of the collocation
+polynomial.[^rein-spiegel][^pham-2024] The integrator shortens steps near perihelion passages and close planetary
+encounters and lengthens them in regions of weak gravitational perturbation.
 
-- `GaussRadauIntegrator`, a parameterized-order, multi-precision adaptive Gauss-Radau integrator (`order=15` is the classic
-  IAS15 scheme; higher odd orders such as `19`, `23`, `27` pair naturally with double-double `precision="d64"`).[^rein-spiegel]
+## Double Precision and Double-Double Arithmetic
 
-The integrator order, tolerance, and precision choice change numerical error, step count, and run time. They do not change
-the meaning of the propagated state.
+High-order collocation and adaptive step-size control limit truncation error. In contrast, finite floating-point
+precision introduces roundoff error. DiffOrb supports both standard IEEE 754 double precision and extended
+double-double arithmetic to control roundoff accumulation.
+
+Standard IEEE 754 double precision (binary64) provides a 53-bit significand, corresponding to roughly 15 to 17 decimal
+digits and a machine epsilon of \(\epsilon \approx 2.2 \times 10^{-16}\). Following the IAS15 formulation, state
+updates and collocation coefficient accumulations in binary64 use Kahan compensated summation to prevent systematic
+roundoff drift.[^rein-spiegel] At 15th order in binary64 (GR15), the integrator reproduces the standard IAS15 scheme
+and is sufficient for most routine small-body orbit propagations and orbit determinations.
+
+Over multi-decade integrations, chaotic orbits, or repeated close planetary encounters, binary64 roundoff error can
+still exceed truncation error. Under these conditions, increasing the collocation order beyond GR15 cannot lower the
+total error below the binary64 roundoff floor.
+
+To suppress roundoff error further without relying on hardware quadruple precision, DiffOrb supports double-double
+arithmetic based on error-free transformations.[^dekker] Each real scalar \(x\) is represented as an unevaluated sum of
+2 binary64 numbers:
+
+\[
+x = x_{\mathrm{hi}} + x_{\mathrm{lo}}, \qquad |x_{\mathrm{lo}}| \le \tfrac{1}{2}\,\mathrm{ulp}(x_{\mathrm{hi}}).
+\]
+
+This representation provides an effective 106-bit significand, corresponding to roughly 31 to 32 decimal digits and an
+effective machine epsilon of \(\epsilon \approx 5 \times 10^{-32}\). In double-double arithmetic, state propagation,
+force-model evaluation, planetary ephemeris evaluation, and variational derivatives all operate at 106-bit significand
+precision. Higher odd collocation orders (such as GR19, GR23, or GR27) and tighter step tolerances can then reduce both
+truncation error and roundoff error far below the binary64 floor, at higher computational cost per step.
 
 ## Dense Trajectories
 
-DiffOrb returns a dense trajectory over the solved time span. A dense trajectory is an interpolated solution. It can be
-queried at times between accepted integration steps.
+Each accepted integration step retains its internal collocation polynomial, producing a continuous dense trajectory over
+the solved time span. Evaluating the polynomial for the enclosing step provides barycentric position and velocity at any
+intermediate epoch with accuracy consistent with the integration order.
 
-This is part of the model, not only a convenience. Light-time solvers need target states at trial emission or bounce
-times. These trial times are usually not accepted integration step endpoints.
+Astrometric reduction and ephemeris generation require target states at epochs that do not coincide with integration
+step boundaries. Light-time iteration repeatedly queries trial optical emission epochs and radar bounce epochs, while
+ephemeris tables sample arbitrary observer epochs. Evaluating the dense trajectory supplies these intermediate states
+from a single propagation pass without re-integrating the equations of motion.
 
-Dense trajectories let those queries use the same propagated path and the same force model. They avoid a new
-integration for every light-time iteration.
+## See Also
 
-## Where Dense Trajectories Are Used
-
-Dense trajectories connect propagation to later model layers.
-
-- Optical reduction queries the target at the one-way emission time.
-- Radar reduction queries the target at down-leg and up-leg signal times.
-- Ephemeris products query many output epochs from one propagated path.
-- Differential correction repeats propagation as the fitted parameters change.
-
-## Model Boundary
-
-The integrator only solves the state equation. It does not define the force law. It does not define optical or radar
-observables. It supplies the trajectory used by those layers.
-
-## Read Next
-
-- Read [Dynamical Models](dynamical-models.md) for the acceleration model used by the integrator.
-- Read [Ephemeris Products](ephemeris-products.md) for products built from dense trajectories.
-- Use [Propagate A SmallBody And Evaluate Dense Trajectories](../guides/propagate-a-smallbody-and-evaluate-dense-trajectories.md)
-  when you need a concrete propagation call.
-- Use the [Integrator API](../api/integrator.md) for constructor arguments and return fields.
+- [Dynamical Models](dynamical-models.md): gravitational and non-gravitational accelerations integrated during
+  propagation.
+- [Light-Time Model](light-time-model.md): optical emission and radar bounce epochs evaluated on the dense trajectory.
+- [Adaptive Gauss-Radau Integrator](../guides/configure-gauss-radau-integrator.md) and
+  [Orbit Propagation and Dense Trajectories](../guides/propagate-a-smallbody-and-evaluate-dense-trajectories.md):
+  practical integrator and propagation examples.
 
 ## References
 
+[^everhart]: Everhart, E. (1985). *An efficient integrator that uses Gauss-Radau spacings*. In A. Carusi & G. B.
+Valsecchi (eds.), *Dynamics of Comets: Their Origin and Evolution*, IAU Colloquium 83, 185-202.
 [^rein-spiegel]: Rein, H., & Spiegel, D. S. (2015). *IAS15: A fast, adaptive, high-order integrator for gravitational
 dynamics, accurate to machine precision over a billion orbits*. Monthly Notices of the Royal Astronomical Society,
 446(2), 1424-1437. <https://doi.org/10.1093/mnras/stu2164>
+[^pham-2024]: Pham, D., Rein, H., & Spiegel, D. S. (2024). *A new step-size control criterion for the IAS15
+integrator*. Monthly Notices of the Royal Astronomical Society, 528(2), 2055-2065.
+<https://doi.org/10.1093/mnras/stae168>
+[^dekker]: Dekker, T. J. (1971). *A floating-point technique for extending the available precision*. Numerische
+Mathematik, 18(3), 224-242. <https://doi.org/10.1007/BF01397083>

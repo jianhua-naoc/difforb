@@ -1,66 +1,56 @@
-# Use Batch Inputs Across DiffOrb APIs
+# Batch Inputs and Grid Evaluation
 
-This guide shows how to use batch inputs with common DiffOrb APIs. It also shows how to inspect shapes, slice one row,
-and choose point-wise or grid calls.
+Most core DiffOrb types (`Time`, `State`, `KepElement`, `Site`, `SmallBody`, and `EphemerisGenerator`) are registered
+as JAX/Equinox PyTrees and vectorized natively. The same API accepts scalar inputs, batched arrays, or mixed scalar
+and batched arguments without Python loops, and switching between point-wise pairing and Cartesian-product evaluation
+is controlled by a single `grid=True` flag.
 
-For the shape rules, read [Batch Inputs And Shapes](../concepts/batch-inputs-and-shapes.md).
+!!! note
+    Sections 4 through 6 require a planetary SPK kernel (`de441.bsp`) registered via `set_default_ephemeris(...)`
+    (see [SPK Kernels and Major Bodies](load-spk-kernels-and-query-major-bodies.md)).
 
-## Prerequisites
+## 1. PyTree shapes, `batch_shared` data, and batch-aware APIs
 
-- Activate the project environment described in [Installation](../installation.md).
-- The `Time`, `State`, and ground `Site` examples do not require an SPK kernel.
-- The `SmallBody` and `EphemerisGenerator` examples require a local planetary SPK kernel. Replace the placeholder path
-  with a local file such as `de441.bsp`.
-- The site examples use observatory codes `568` and `253`.
+Every DiffOrb PyTree separates dynamic array leaves from static configuration metadata (such as reference frames or
+solver flags). Its `.shape` attribute reports only the leading batch dimensions:
 
-## 1. Common batch-aware APIs
+- Component axes inside a single instance are excluded from `.shape`. For a `State` with `pos.shape == (N, 3)`, the
+  trailing `3` stores `(x, y, z)` and `state.shape` is `(N,)`.
+- Shared reference tables (such as `Time.eop`) are marked with `eqx.field(metadata={"batch_shared": True})`. DiffOrb
+  dispatch keeps them unmapped during `vmap` rather than broadcasting or slicing them along batch axes. Direct calls to
+  `jax.vmap` or `eqx.filter_vmap` do not inspect this metadata and must specify `in_axes`/`out_axes` explicitly.
 
-Common public batch-aware APIs include:
+### Batch-aware public APIs
 
-| Interface | Batch source | Output shape |
+| Interface | Batch source | Output batch shape |
 | --- | --- | --- |
-| `Time.from_*` constructors | calendar or split-Julian-date inputs | broadcast input shape |
-| `TimeDelta(...)` | scalar or array time intervals | broadcast input shape |
-| `State(...)` and `State.from_array(...)` | `tdb`, `pos`, `vel`, or stacked arrays | leading state rows |
-| `State.to(...)` | a batched state and one output frame | converted state batch |
-| `KepElement(...)` and `KepElement.from_*` constructors | element arrays or batched `State` input | element batch |
-| `KepElement.state()` | element batch | state batch |
-| `Site.from_code(...)` | observatory-code arrays | site batch |
-| `Site.from_geodetic(...)`, `Site.from_geocentric(...)`, or `Site.from_itrs(...)` | ground-site coordinate arrays | site batch |
-| `Site.from_gcrs(...)` or `Site.from_state(...)` | space-observer `GCRS` states | site batch |
-| `Site.state(...)` | site and epoch batches | site-time batch |
-| `EphemerisBody.state(...)` | SPK body and `TDB` epoch batches | epoch batch |
-| `SmallBody.create(...)` | batched `State` or `KepElement` input | target batch |
-| `SmallBody.propagate(...)` | target batch and time bounds | propagated target batch |
-| `SmallBody.state(...)` | target batch and query epochs | target-time batch |
-| `EphemerisGenerator.vector_table(...)` | target, observer, and observation-time batches | observer-product batch |
-| `EphemerisGenerator.optical_table(...)` | target, observer, and observation-time batches | optical-product batch |
-| `EphemerisGenerator.radar_table(...)` | target, receiver or transmitter geometry, frequency, and reference-time batches | radar-product batch |
-| `EphemerisGenerator.elements_table(...)` | target and `TDB` epoch batches | target-time batch |
-| `EphemerisGenerator.find_apsides(...)` | target and search-interval batches | apsides-event batch |
-| `EphemerisGenerator.find_close_approaches(...)` | target and search-interval batches | close-approach-event batch |
+| `Time.from_*`, `TimeDelta(...)` | Calendar or split-JD arrays | Broadcast input shape |
+| `State(...)`, `State.from_array(...)`, `State.to(...)` | `tdb`, `pos`, `vel`, or stacked arrays | Leading state batch shape |
+| `KepElement.from_*`, `KepElement.state()` | Element arrays or batched `State` | Element / state batch shape |
+| `Site.from_code(...)`, `Site.from_geodetic(...)`, `Site.from_gcrs(...)` | Observatory code or coordinate arrays | Site batch shape |
+| `Site.state(t, ..., grid=...)` | Site and `Time` batches | Point-wise broadcast, or `(site, time)` with `grid=True` |
+| `EphemerisBody.state(tdb, ...)` | `TDBView` epoch batch | Epoch batch shape |
+| `SmallBody.create(...)`, `SmallBody.propagate(...)` | Batched initial `State` or `KepElement` | Target batch shape |
+| `SmallBody.state(tdb, grid=...)` | Target and `TDBView` batches | Point-wise broadcast, or `(target, time)` with `grid=True` |
+| `EphemerisGenerator.vector_table(...)`, `optical_table(...)` | Target, observer, and epoch batches | Point-wise broadcast, or `(target, observer, time)` with `grid=True` |
+| `EphemerisGenerator.radar_table(...)` | Target, `rx`, `tx`/`tx_freq`, and epoch batches | Point-wise broadcast, or `(target, rx, tx, time)` with `grid=True` (collapsing scalar groups) |
+| `EphemerisGenerator.elements_table(...)`, `find_apsides(...)`, `find_close_approaches(...)` | Target and epoch or interval batches | Target-time or target-event batch shape |
 
-Orbit-determination APIs are not listed here as batch APIs. Orbit determination is not only a numerical calculation. It
-also involves many decisions, such as data selection, outlier handling, model changes, staged fitting, and result review.
-For that reason, DiffOrb treats orbit determination as a one-problem-at-a-time workflow, not as a batch-vectorized user
-workflow.
+Orbit-determination APIs (`OrbitEstimator`) intentionally operate on 1 target problem at a time, since orbit
+determination involves interactive data selection, outlier inspection, and model comparisons rather than blind array
+vectorization.
 
-## 2. Build a batched state
+## 2. Inspect batch shapes and slice rows on `State`
 
-Pass lists or arrays into the usual constructors. In this example, `pos` stores three Cartesian positions, so its shape
-is `(3, 3)`: three states, each with three components. The single velocity vector broadcasts to the same three states.
+Below, 3 epochs and 3 positions broadcast with 1 shared velocity vector:
 
 ```python
 import jax.numpy as jnp
+import numpy as np
 
 from difforb.core import BCRS, State, Time
 
-t = Time.from_tdb_date(
-    [2025, 2025, 2025],
-    [1, 1, 1],
-    [2, 3, 4],
-)
-
+t = Time.from_tdb_date([2025, 2025, 2025], [1, 1, 1], [2, 3, 4])
 state = State(
     tdb=t.tdb(),
     pos=jnp.array([
@@ -72,71 +62,54 @@ state = State(
     frame=BCRS,
 )
 
-print("TIME_SHAPE", t.shape)
-print("STATE_SHAPE", state.shape)
-print("POS_SHAPE", state.pos.shape)
-print("VEL_SHAPE", state.vel.shape)
-print("ROW1_SHAPE", state[1].shape)
-print("ROW1_ARRAY", state[1].array)
+print(f"Time shape: {t.shape}, State shape: {state.shape}, pos: {state.pos.shape}, vel: {state.vel.shape}")
+print(f"Row 1 shape: {state[1].shape}, array: {np.array2string(np.asarray(state[1].array), precision=2)}")
 ```
 
 ```text title="Output"
-TIME_SHAPE (3,)
-STATE_SHAPE (3,)
-POS_SHAPE (3, 3)
-VEL_SHAPE (3, 3)
-ROW1_SHAPE ()
-ROW1_ARRAY [1.1  0.1  0.   0.01 0.02 0.03]
+Time shape: (3,), State shape: (3,), pos: (3, 3), vel: (3, 3)
+Row 1 shape: (), array: [1.1  0.1  0.   0.01 0.02 0.03]
 ```
 
-`STATE_SHAPE` is the batch shape. `POS_SHAPE` and `VEL_SHAPE` include the final Cartesian component axis.
+Indexing `state[1]` extracts 1 scalar `State` with empty batch shape `()` and 6-vector `[1.1, 0.1, 0.0, 0.01, 0.02, 0.03]`.
+Do not count the trailing 3-element Cartesian axis as a batch dimension (`state.shape` is `(3,)` while `state.pos.shape`
+is `(3, 3)`). In `State(...)`, `pos` and `vel` broadcast with each other, while `tdb.shape` must match their broadcast
+leading shape exactly.
 
-`state[1]` selects one row. The result is one scalar state, so its shape is `()`.
+## 3. Broadcast 1 scalar object with a batched input
 
-## 3. Use one object with a batch input
-
-You can use one object with a batched input. Here one ground site is evaluated at three epochs.
+A scalar `Site` broadcasts directly over a batched `Time` input without requiring `grid=True`:
 
 ```python
 from difforb.body import Site
-from difforb.core import Time
 
 site = Site.from_code("568").require_ground()
-epochs = Time.from_utc_date(
-    [2025, 2025, 2025],
-    [1, 1, 1],
-    [2, 3, 4],
-)
-
+epochs = Time.from_utc_date([2025, 2025, 2025], [1, 1, 1], [2, 3, 4])
 site_states = site.state(epochs)
 
-print("SITE_SHAPE", site.shape)
-print("SITE_STATES_SHAPE", site_states.shape)
-print("SITE_POS_SHAPE", site_states.pos.shape)
+print(f"Site shape: {site.shape}, states shape: {site_states.shape}, pos shape: {site_states.pos.shape}")
 ```
 
 ```text title="Output"
-SITE_SHAPE ()
-SITE_STATES_SHAPE (3,)
-SITE_POS_SHAPE (3, 3)
+Site shape: (), states shape: (3,), pos shape: (3, 3)
 ```
 
-The scalar site repeats across the three epochs. The result is a batch of three `GCRS` observer states.
+Evaluating Mauna Kea (`568`, shape `()`) at 3 epochs produces a `(3,)` batch of `GCRS` observer states with `(3, 3)`
+positions.
 
-## 4. Batch `SmallBody` targets
+## 4. Propagate batched `SmallBody` targets and query point-wise vs. grid
 
-`SmallBody` keeps the batch shape of the initial orbit. Propagation keeps the same target batch.
+`SmallBody` preserves the batch shape of its initial orbits through `propagate(...)`. Afterward, `body.state(...)`
+supports both point-wise pairing (default `grid=False`) and all-pairs evaluation (`grid=True`, axis order
+`(target, time)`):
 
 ```python
-import jax.numpy as jnp
-
-from difforb.core import BCRS, State, Time
+from difforb.body import SmallBody
 from difforb.dynamics import DynamicSystem
 from difforb.integrator import GaussRadauIntegrator
-from difforb.body import SmallBody
 from difforb.spk import set_default_ephemeris
 
-set_default_ephemeris("/path/to/your/de441.bsp")
+set_default_ephemeris("/path/to/de441.bsp")
 
 t0 = Time.from_tdb_date([2025, 2025], [1, 1], [2, 2])
 orbits = State(
@@ -152,149 +125,85 @@ orbits = State(
     frame=BCRS,
 )
 
-body = SmallBody.create(orbits)
-print("BODY_SHAPE", body.shape)
-print("BODY_TRAJECTORY_READY", body.trajectory is not None)
-
 force_model = DynamicSystem.from_standard_system().build_force_model()
-integrator = GaussRadauIntegrator(tol=1e-12)
-body = body.propagate(
+integrator = GaussRadauIntegrator()
+body = SmallBody.create(orbits).propagate(
     t0.tdb(),
     Time.from_tdb_date(2025, 1, 8).tdb(),
     force_model,
     integrator,
 )
+print(f"SmallBody shape: {body.shape}, trajectory ready: {body.trajectory is not None}")
 
-print("PROPAGATED_SHAPE", body.shape)
-print("BODY_TRAJECTORY_READY", body.trajectory is not None)
+query_pw = Time.from_tdb_date([2025, 2025], [1, 1], [4, 6]).tdb()
+query_grid = Time.from_tdb_date([2025, 2025, 2025], [1, 1, 1], [3, 4, 5]).tdb()
+states_pw = body.state(query_pw)
+states_grid = body.state(query_grid, grid=True)
+
+print(f"Point-wise: state={states_pw.shape}, pos={states_pw.pos.shape}")
+print(f"Grid:       state={states_grid.shape}, pos={states_grid.pos.shape}")
 ```
 
 ```text title="Output"
-BODY_SHAPE (2,)
-BODY_TRAJECTORY_READY False
-PROPAGATED_SHAPE (2,)
-BODY_TRAJECTORY_READY True
+SmallBody shape: (2,), trajectory ready: True
+Point-wise: state=(2,), pos=(2, 3)
+Grid:       state=(2, 3), pos=(2, 3, 3)
 ```
 
-The two rows are two target orbits. After propagation, `body.shape` is still `(2,)`.
+In point-wise mode, target 0 is queried at 2025 January 4 and target 1 at 2025 January 6, which produces shape `(2,)`.
+With `grid=True`, both targets are evaluated at all 3 dates and return `(2, 3)` states with `(2, 3, 3)` positions.
 
-## 5. Query targets by time
+## 5. Build target-observer-time grids with `EphemerisGenerator`
 
-Point-wise mode matches target row `i` with time row `i`. `grid=True` evaluates every target at every query epoch. The
-shape order is `(target, time)`.
-
-```python
-query_times = Time.from_tdb_date([2025, 2025], [1, 1], [4, 6]).tdb()
-states = body.state(query_times)
-
-grid_times = Time.from_tdb_date(
-    [2025, 2025, 2025],
-    [1, 1, 1],
-    [3, 4, 5],
-).tdb()
-grid_states = body.state(grid_times, grid=True)
-
-print("POINTWISE_STATE_SHAPE", states.shape)
-print("POINTWISE_POS_SHAPE", states.pos.shape)
-print("GRID_STATE_SHAPE", grid_states.shape)
-print("GRID_STATE_POS_SHAPE", grid_states.pos.shape)
-```
-
-```text title="Output"
-POINTWISE_STATE_SHAPE (2,)
-POINTWISE_POS_SHAPE (2, 3)
-GRID_STATE_SHAPE (2, 3)
-GRID_STATE_POS_SHAPE (2, 3, 3)
-```
-
-`GRID_STATE_SHAPE` is `(2 targets, 3 times)`. The final `3` in `GRID_STATE_POS_SHAPE` is the Cartesian axis.
-
-## 6. Build target-observer-time grids
-
-`EphemerisGenerator` uses the same rule for observer products. With `grid=True`, the order is target, observer, then
-time.
+Observer ephemeris tables follow the canonical axis order `(target, observer, time)` under `grid=True`:
 
 ```python
 from difforb.ephemeris import EphemerisGenerator
-from difforb.body import Site
-from difforb.core import Time
 
-observer = Site.from_code(["568", "253"]).require_ground()
-obs_times = Time.from_utc_date(
-    [2025, 2025, 2025],
-    [1, 1, 1],
-    [3, 4, 5],
-)
+observers = Site.from_code(["568", "253"]).require_ground()
+obs_times = Time.from_utc_date([2025, 2025, 2025], [1, 1, 1], [3, 4, 5])
 
 generator = EphemerisGenerator(body)
-vector = generator.vector_table(obs_times, observer, grid=True)
+vec = generator.vector_table(obs_times, observers, grid=True)
 
-print("VECTOR_TABLE_SHAPE", vector.shape)
-print("GEOMETRIC_POS_SHAPE", vector.geometric.pos.shape)
-print("LIGHT_TIME_SHAPE", vector.light_time.shape)
+print(
+    f"VectorTable shape: {vec.shape}, "
+    f"geometric pos: {vec.geometric.pos.shape}, "
+    f"light_time: {vec.light_time.shape}"
+)
 ```
 
 ```text title="Output"
-VECTOR_TABLE_SHAPE (2, 2, 3)
-GEOMETRIC_POS_SHAPE (2, 2, 3, 3)
-LIGHT_TIME_SHAPE (2, 2, 3)
+VectorTable shape: (2, 2, 3), geometric pos: (2, 2, 3, 3), light_time: (2, 2, 3)
 ```
 
-`VECTOR_TABLE_SHAPE` is `(2 targets, 2 observers, 3 times)`. Vector fields add a final Cartesian axis.
+Here 2 targets, 2 observatories (`568` and `253`), and 3 epochs produce batch shape `(2, 2, 3)`, scalar `light_time`
+shape `(2, 2, 3)`, and Cartesian position shape `(2, 2, 3, 3)`.
 
-## 7. Choose point-wise or grid calls
+## 6. Compare point-wise and grid evaluation on batched `Site`
 
-Point-wise mode matches site row `i` with time row `i`. `grid=True` asks for every combination of the input batches.
+The same `grid=False` vs. `grid=True` convention applies to `Site.state(...)`:
 
 ```python
-from difforb.body import Site
-from difforb.core import Time
+paired_times = Time.from_utc_date([2025, 2025], [1, 1], [2, 3])
+paired = observers.state(paired_times)
+grid = observers.state(epochs, grid=True)
 
-sites = Site.from_code(["568", "253"]).require_ground()
-
-paired_times = Time.from_utc_date(
-    [2025, 2025],
-    [1, 1],
-    [2, 3],
-)
-paired = sites.state(paired_times)
-
-grid_times = Time.from_utc_date(
-    [2025, 2025, 2025],
-    [1, 1, 1],
-    [2, 3, 4],
-)
-grid = sites.state(grid_times, grid=True)
-
-print("PAIRED_SHAPE", paired.shape)
-print("GRID_SHAPE", grid.shape)
-print("GRID_POS_SHAPE", grid.pos.shape)
+print(f"Site point-wise: {paired.shape}, grid: {grid.shape}, grid pos: {grid.pos.shape}")
 ```
 
 ```text title="Output"
-PAIRED_SHAPE (2,)
-GRID_SHAPE (2, 3)
-GRID_POS_SHAPE (2, 3, 3)
+Site point-wise: (2,), grid: (2, 3), grid pos: (2, 3, 3)
 ```
 
-The point-wise call pairs two sites with two epochs. The grid call evaluates two sites at three epochs, so the batch
-shape is `(2, 3)`. This is the observer-time part of the target-observer-time order.
+Point-wise evaluation pairs observatory `568` with 2025 January 2 and observatory `253` with 2025 January 3, which
+produces shape `(2,)`. Setting `grid=True` evaluates both observatories at all 3 epochs in `(site, time)` order and
+returns shape `(2, 3)`. Keep the default `grid=False` for paired observations to avoid an unintended $N \times N$
+Cartesian product.
 
-## Common Mistakes
+## See Also
 
-- Do not count the final Cartesian dimension as a batch dimension.
-- Pass `tdb=t.tdb()` into `State(...)`; do not pass the raw `Time` object.
-- Keep `State.tdb.shape`, `State.pos.shape[:-1]`, and `State.vel.shape[:-1]` aligned.
-- Use `grid=True` only when you want every combination of the input batches.
-- Treat string identifiers, kernel paths, and solver settings as configuration unless a specific API documents them as
-  batched data.
-
-## Next Steps
-
-- Read [Batch Inputs And Shapes](../concepts/batch-inputs-and-shapes.md) for the shared rules.
-- Continue to [Create And Convert Time Objects](create-and-convert-time-objects.md) when you need more time-construction
-  patterns.
-- Continue to [Build State From Cartesian Data](build-state-from-cartesian-data.md) when you need more Cartesian state construction
-  patterns.
-- Use the [State API](../api/state.md) and [Time API](../api/time.md) for details on the batched
-  objects used here.
+- [Orbit Propagation and Dense Trajectories](propagate-a-smallbody-and-evaluate-dense-trajectories.md) and
+  [Optical and Vector Ephemerides](get-optical-outputs-in-observer-and-vector-modes.md): applying batching to ephemeris
+  production.
+- [State API](../api/state.md) and [Ephemeris Products API](../api/ephemeris.md): complete signatures.

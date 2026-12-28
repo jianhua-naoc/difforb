@@ -1,106 +1,174 @@
-# Configure Outlier Rejection For Orbit Determination
+# Outlier Rejection
 
-This guide shows how to configure an outlier policy before an orbit-determination solve. In DiffOrb, this policy object is `InteractiveOutlierPolicy`.
+Real observation datasets often contain timing errors, misidentifications, or bad plate reductions that can bias a
+least-squares orbit fit if left unchecked. DiffOrb handles both automatic statistical rejection and explicit analyst
+overrides through `CarpinoOutlierPolicy`, an immutable policy implementing the Carpino et al. (2003) chi-square
+rejection and recovery scheme.
 
-## Prerequisites
+!!! note
+    The examples below reuse the **2025 BC10** observation data (`obs`), configured `OrbitEstimator` (`estimator`),
+    and converged baseline `OrbitFit` (`fit`) from
+    [Differential Correction](run-differential-correction-from-an-initial-orbit.md). Carpino chi-square values depend
+    directly on the adopted uncertainties (see [Observation Weighting](choose-and-override-observation-weights.md)).
 
-- Activate the project environment described in [Installation](../installation.md).
-- Prepare one local observation file with unchanged `input_index` values. See [Load Local ADES Observations](load-local-ades-observations.md).
-- Choose the weight policy before you run a solve that uses automatic rejection. See [Choose And Override Observation Weights](choose-and-override-observation-weights.md).
+## 1. Configure `CarpinoOutlierPolicy` thresholds
 
-For the automatic rejection model, read [Outlier Rejection](../concepts/outlier-rejection.md).
+By default, `OrbitEstimator` enables `CarpinoOutlierPolicy()` with standard chi-square thresholds for 2D optical
+observations and 1D radar observations. You can decrease or increase these thresholds by constructing an explicit policy.
 
-## 1. Create a chi-square rejecter
+### `CarpinoOutlierPolicy` parameters
 
-`Chi2OutlierRejecter` is the built-in automatic rejection rule.
+| Parameter | Default | Role |
+| --- | --- | --- |
+| `chi2_reject_2d` | `8.0` | Rejection threshold on $\chi^2$ for 2D optical observations (for example, `3.5**2 = 12.25` for a $3.5\sigma$ cutoff). |
+| `chi2_recover_2d` | `7.0` | Recovery threshold on $\chi^2$ for previously rejected 2D optical observations. |
+| `chi2_reject_1d` | `6.0` | Rejection threshold on $\chi^2$ for 1D radar delay or Doppler shift observations. |
+| `chi2_recover_1d` | `5.0` | Recovery threshold on $\chi^2$ for previously rejected 1D radar observations. |
+| `progressive_alpha` | `0.25` | Progressive threshold scaling factor that prevents excessive rejection during early passes. |
+| `max_iters` *(keyword-only)* | `10` | Maximum number of outer outlier-rejection passes. |
+| `enable_auto` *(keyword-only)* | `True` | `True` runs automatic rejection and recovery. `False` keeps only manual overrides active. |
+| `force_outliers` *(keyword-only)* | `()` | Initial `indices` forced out of the fit (`force_outlier`). |
+| `force_inliers` *(keyword-only)* | `()` | Initial `indices` forced to remain in the fit (`force_inlier`). |
 
-Its constructor has threshold parameters:
-
-- `chi2_rej_2d`: rejection threshold for two-component observations such as optical `RA/Dec`. The default is `8.0`.
-- `chi2_rec_2d`: recovery threshold for two-component observations. The default is `7.0`.
-- `chi2_rej_1d`: rejection threshold for one-component observations. The default is `6.0`.
-- `chi2_rec_1d`: recovery threshold for one-component observations. The default is `5.0`.
-- `progressive_alpha`: strength of the progressive threshold adjustment. The default is `0.25`.
-
-Create the rejecter:
+Keeping `chi2_recover` slightly below `chi2_reject` introduces hysteresis, which prevents borderline observations from
+oscillating between active and rejected states on successive passes:
 
 ```python
-from difforb.od import Chi2OutlierRejecter
+from difforb.od import CarpinoOutlierPolicy
 
-rejecter = Chi2OutlierRejecter()
+base_policy = CarpinoOutlierPolicy(
+    chi2_reject_2d=3.5**2,
+    chi2_recover_2d=2.5**2,
+    chi2_reject_1d=6.0,
+    chi2_recover_1d=5.0,
+    max_iters=5,
+)
+
+print(base_policy)
 ```
 
-## 2. Create an outlier policy
+```text title="Output"
+<CarpinoOutlierPolicy chi2_reject_2d=12.25 chi2_recover_2d=6.25 chi2_reject_1d=6.00 chi2_recover_1d=5.00 enable_auto=True>
+```
 
-`InteractiveOutlierPolicy` combines automatic rejection, manual inlier/outlier settings, and outer rejection loop configuration.
+## 2. Build manual `force_outliers` and `force_inliers` safely
 
-Its constructor has three inputs:
+Manual overrides always reference stable `indices` from the original `ObservationData` rather than positional numbers
+in a sorted table. Every helper method returns a new policy instance and leaves the original unchanged:
 
-- `auto_rejecter`: the automatic rejection rule. Use the `rejecter` from the previous step. Use `None` if you only want manual inlier/outlier settings.
-- `enable_auto_rejecter`: whether the automatic rule is enabled. Set it to `False` if you only want manual inlier/outlier settings.
-- `max_iters`: the maximum number of iterations in the outer rejection loop.
-
-Create the policy object:
+- `policy.force_outlier(indices)`: force one or more `indices` out of the fit (`force_outlier`).
+- `policy.force_inlier(indices)`: protect one or more `indices` in the fit (`force_inlier`).
+- `policy.restore(indices)`: return the specified `indices` to automatic handling.
+- `policy.clear()`: remove all manual overrides.
 
 ```python
-from difforb.od import InteractiveOutlierPolicy
+custom_policy = (
+    base_policy
+    .force_outlier([350, 351])
+    .force_inlier(380)
+    .restore(351)
+)
 
-outlier_policy = InteractiveOutlierPolicy(
-    rejecter,
-    enable_auto_rejecter=True,
-    max_iters=3,
+print("force_outliers (custom):", sorted(custom_policy.force_outliers))
+print("force_inliers (custom): ", sorted(custom_policy.force_inliers))
+print("force_outliers (base):  ", sorted(base_policy.force_outliers))
+```
+
+```text title="Output"
+force_outliers (custom): [350]
+force_inliers (custom):  [380]
+force_outliers (base):   []
+```
+
+In this chain, `custom_policy` marks observation 350 as `force_outlier`, protects observation 380 as `force_inlier`,
+and restores observation 351 to automatic handling. Meanwhile, `base_policy` retains its empty manual sets. Since
+`CarpinoOutlierPolicy` is immutable, always assign the return value of `.force_outlier(...)` or `.force_inlier(...)`.
+Calling `.force_outlier(i)` also removes `i` from `force_inliers` (and vice versa).
+
+## 3. Apply single-fit overrides
+
+Often you want to test holding out one observatory or protecting radar measurements for a single diagnostic run without
+constructing a separate policy object. Passing `force_outliers=` or `force_inliers=` directly to `estimator.fit(...)`
+applies those overrides for that solve alone.
+
+Starting from the **2025 BC10** baseline orbit (`fit.orbit`, 805/807 inliers, nRMS = 0.2916), we mark the 8 Goldstone
+DSS-14 radar observations (`observatory="-14"`) as `force_outliers` in one call and `force_inliers` in another:
+
+```python
+radar_ids = obs.select(observatory="-14").indices
+
+fit_excl_radar = estimator.fit(obs, initial_orbit=fit.orbit, force_outliers=radar_ids)
+fit_protect_radar = estimator.fit(obs, initial_orbit=fit.orbit, force_inliers=radar_ids)
+
+m_excl = fit_excl_radar.residuals.summary_metrics()
+m_prot = fit_protect_radar.residuals.summary_metrics()
+print(f"Force-outlier -14 (8 observations): inliers={m_excl['num_inliers']}/{len(obs)}, force_outliers={m_excl['num_force_outliers']}, nRMS={fit_excl_radar.normalized_rms:.4f}")
+print(f"Force-inlier -14 (8 observations):  inliers={m_prot['num_inliers']}/{len(obs)}, force_inliers={m_prot['num_force_inliers']}, nRMS={fit_protect_radar.normalized_rms:.4f}")
+```
+
+```text title="Output"
+Force-outlier -14 (8 observations): inliers=797/807, force_outliers=8, nRMS=0.2814
+Force-inlier -14 (8 observations):  inliers=805/807, force_inliers=8, nRMS=0.2916
+```
+
+A key advantage of `force_outliers=` over removing observations with `obs.drop(...)` is that forced-out observations
+remain in `fit.residuals.force_outliers` with finite O-C residuals and Carpino $\chi^2$ values computed from the
+fitted orbit:
+
+```python
+cols = ["index", "observatory", "status", "residual_radar", "chi2"]
+print(fit_excl_radar.residuals.force_outliers.to_dataframe()[cols].head(3).to_string(index=False))
+```
+
+```text title="Output"
+ index observatory        status  residual_radar     chi2
+   799         -14 force_outlier     -133.731121 0.490173
+   800         -14 force_outlier        5.693453 3.697776
+   801         -14 force_outlier     -106.862790 0.322350
+```
+
+Observations 799 and 801 are Goldstone delay measurements (in $\mu\mathrm{s}$), and observation 800 is a Doppler shift
+measurement (in Hz). Even though the optical-only orbit misses the held-out radar delays by roughly 107 to 134
+$\mu\mathrm{s}$ and the Doppler shift by +5.69 Hz, the Carpino $\chi^2$ values remain modest (0.32 to 0.49 for delay
+and 3.70 for Doppler shift), since the formal radar prediction uncertainty of the optical-only orbit is also large. This
+lets you see immediately how well an optical-only orbit predicts the held-out radar measurements without running a
+separate evaluation step.
+
+## 4. Disable automatic rejection for controlled comparisons
+
+If you are comparing 2 weighting schemes or testing a new non-gravitational force model, automatic rejection can
+change the active observation mask between runs. Two options keep the observation set fixed:
+
+- **Keep manual overrides only (`enable_auto=False`):** Manual `force_outliers` and `force_inliers` sets remain active,
+  while automatic chi-square rejection is skipped.
+- **Disable outlier handling completely (`outlier_policy=None`):** All valid observations participate unconditionally.
+
+```python
+est_manual_only = estimator.replace(
+    outlier_policy=CarpinoOutlierPolicy(enable_auto=False).force_outlier(radar_ids[:3])
+)
+fit_manual_only = est_manual_only.fit(obs, initial_orbit=fit.orbit)
+
+m_man = fit_manual_only.residuals.summary_metrics()
+print(
+    f"Manual-only (enable_auto=False, 3 force_outliers): "
+    f"inliers={m_man['num_inliers']}/{len(obs)}, "
+    f"force_outliers={m_man['num_force_outliers']}, auto_outliers={m_man['num_auto_outliers']}"
 )
 ```
 
-Keep this object. Pass it as `outlier_policy` when you run `DCSolver.solve(...)` in [Run Differential Correction From An Initial Orbit](run-differential-correction-from-an-initial-orbit.md), or when you run `ODSolver.solve(...)` in [Run Integrated Orbit Determination With ODSolver](run-integrated-orbit-determination-with-odsolver.md).
-
-## 3. Add manual inlier/outlier settings
-
-Manual settings use `input_index` values from the original observation file. They do not use row numbers from a sliced table. This is the same row key used by [row-level weight settings](choose-and-override-observation-weights.md).
-
-```python
-outlier_policy.force_outlier([350, 351])
-outlier_policy.force_inlier(380)
-
-outlier_policy.restore_manual(351)
+```text title="Output"
+Manual-only (enable_auto=False, 3 force_outliers): inliers=804/807, force_outliers=3, auto_outliers=0
 ```
 
-These calls leave row `350` forced out, row `380` forced in, and row `351` back under the normal policy. The policy does
-not expose a public list of manual rows. Check the final effect after a solve through `DCResult`.
+With `enable_auto=False`, exactly the 3 manual `force_outlier` observations are held out, and `auto_outliers=0`
+confirms that no observations were removed automatically.
 
-Use `restore_manual()` with no argument to clear all manual settings.
+## See Also
 
-## 4. Disable automatic rejection
-
-Set `enable_auto_rejecter=False` when you want to use manual settings without automatic rejection.
-
-```python
-diagnostic_policy = InteractiveOutlierPolicy(
-    rejecter,
-    enable_auto_rejecter=False,
-    max_iters=1,
-)
-```
-
-This is useful when you compare weights or check a new force model. Automatic rejection will not exclude or restore
-observations, but manual settings still apply.
-
-## 5. Check the result after a solve
-
-After a solve, read the outlier counts, the observations used by the final fit, and rejection metrics from `DCResult`.
-See [Inspect Differential Correction Results](inspect-differential-correction-results.md).
-
-## Common Mistakes
-
-- Do not use dataframe row numbers after sorting as manual inlier/outlier indices. Use `input_index`.
-- A later pass can restore an automatically rejected observation.
-- A manual outlier setting wins over a manual inlier setting for the same row.
-- Automatic rejection excludes or restores observations. It does not change the loss function.
-
-## Next Steps
-
-- Continue to [Run Differential Correction From An Initial Orbit](run-differential-correction-from-an-initial-orbit.md) to pass the policy to `DCSolver`.
-- Continue to [Run Integrated Orbit Determination With ODSolver](run-integrated-orbit-determination-with-odsolver.md) to pass the policy to `ODSolver`.
-- Continue to [Analyze Residuals By Station And Tracklet](analyze-residuals-by-station-and-tracklet.md) after a solve.
-- Read [Weighting And Debiasing Models](../concepts/weighting-and-debiasing-models.md) before you change the uncertainties used by the solve.
-- Use the [Outlier Rejection API](../api/outlier-rejection.md) for details on rejection policies.
+- [Outlier Rejection](../concepts/outlier-rejection.md): statistical rejection and recovery criteria.
+- [Observatory and Tracklet Residuals](analyze-residuals-by-observatory-and-tracklet.md): inspecting
+  `fit.residuals.auto_outliers` and `fit.residuals.force_outliers`.
+- [Refitting and Solution Comparison](refit-and-compare-orbit-solutions.md): computing alternative fits with different
+  outlier selections and comparing solutions side by side.
+- [Outlier Rejection API](../api/outlier-rejection.md): full signatures of `CarpinoOutlierPolicy`.

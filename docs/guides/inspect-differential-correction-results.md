@@ -1,242 +1,158 @@
-# Inspect Differential Correction Results
+# Inspecting Fit Results
 
-This guide shows how to read the main fields of a `DCResult` after differential correction.
+After `OrbitEstimator.fit(...)` converges, all orbit states, parameter covariances, convergence diagnostics, and
+downstream propagation helpers are available on the returned immutable `OrbitFit`. Continuing from the **2025 BC10** baseline
+fit (`fit`, 799 optical and 8 Goldstone radar observations under DE441 + SB441-N16), the examples below inspect
+convergence history and covariance conditioning, extract formal and posterior uncertainties, and propagate the fitted
+orbit to future ephemeris predictions.
 
-## Prerequisites
+!!! note
+    The examples below reuse the converged `OrbitFit` (`fit`) from
+    [Differential Correction](run-differential-correction-from-an-initial-orbit.md). Calling `fit.report()` (or
+    `str(fit)`) prints the full formatted summary shown in Section 2 of that guide.
 
-- Activate the project environment described in [Installation](../installation.md).
-- Load observations from one local observation file before the solve.
-- Run a `DCSolver` call as shown in [Run Differential Correction From An Initial Orbit](run-differential-correction-from-an-initial-orbit.md), or run `ODSolver` as shown in [Run Integrated Orbit Determination With ODSolver](run-integrated-orbit-determination-with-odsolver.md).
-- Keep the returned `DCResult` object in memory. If you used `ODSolver`, use `result = od_result.dc_result`.
+## 1. Check solver history, residual metrics, and covariance health
 
-For what the fields mean, read [Differential Correction](../concepts/differential-correction.md).
+Before trusting formal uncertainties or downstream predictions, inspect `fit.history` alongside `fit.normalized_rms`
+and `fit.residuals.summary_metrics()`.
 
-## 1. Inspect least-squares diagnostics
+### Key `OrbitFit` and `fit.history` diagnostic fields
 
-`result.lsq_diagnostics` stores the final least-squares diagnostics. It includes convergence fields, covariance fields, and the flattened residual-system fields.
-
-```python
-diag = result.lsq_diagnostics
-
-print("NORMALIZED_RESIDUAL_RMS", f"{result.normalized_residual_rms:.6f}")
-print("CONVERGED", diag.converged)
-print("TERMINATION", diag.termination_reason)
-print("LSQ_ITERS", diag.lsq_iterations)
-print("OUTLIER_ITERS", diag.outlier_iterations)
-print("COV_VALID", bool(diag.cov_valid))
-print("COV_RANK", int(diag.cov_rank))
-print("COV_CONDITION", f"{float(diag.cov_condition):.3e}")
-print("COV_PRIOR_SHAPE", tuple(diag.cov_mat_prior.shape))
-print("FLAT_JAC_SHAPE", tuple(diag.flat_jacobian.shape))
-print("FLAT_WEIGHTS_SHAPE", tuple(diag.flat_weights.shape))
-```
-
-Selected numerical diagnostics recorded for the short `2025 BC10` example; iteration counts depend on the solver and tolerance:
-
-```text title="Output"
-NORMALIZED_RESIDUAL_RMS 0.426434
-COV_VALID True
-COV_RANK 6
-COV_PRIOR_SHAPE (6, 6)
-FLAT_JAC_SHAPE (160, 6)
-FLAT_WEIGHTS_SHAPE (160,)
-```
-
-The fields mean:
-
-- `normalized_residual_rms`: RMS of normalized residuals. It is dimensionless.
-- `converged`: whether the final least-squares solve met a convergence condition.
-- `termination_reason`: why the final least-squares solve stopped.
-- `lsq_iterations`: total number of inner least-squares iterations.
-- `outlier_iterations`: number of outer outlier-rejection iterations.
-- `cov_valid`: whether the covariance matrix passed the solver checks.
-- `cov_rank`: numerical rank of the column-scaled weighted Jacobian.
-- `cov_condition`: condition number of the column-scaled weighted Jacobian. A very large value indicates strong parameter dependence after scaling.
-- `cov_mat_prior`: covariance matrix in physical parameter units before applying the post-fit residual scale.
-- `flat_jacobian`: final Jacobian matrix for the flattened residual vector.
-- `flat_weights`: final weights for the flattened residual vector.
-
-Possible `termination_reason` values are:
-
-- `correction_converged`: the undamped correction norm in the normal-matrix metric fell below the fixed threshold `1e-3` on an accepted step.
-- `rms_stagnated`: weighted residual RMS failed to decrease sufficiently for ten consecutive accepted steps; the correction norm need not meet its threshold.
-- `rms_increasing`: the insufficient-decrease limit was reached and the final RMS increased by more than 10 percent; this is a failed fit.
-- `max_iter_reached`: the solver reached the maximum accepted iteration count.
-- `damping_failed`: no damped trial step could be accepted.
-- `nonfinite_model`: the current parameters or weighted linearization contained nonfinite values.
-- `linear_solve_failed`: the linear solver or trust-region search reported a failure.
-
-## 2. Inspect orbit and covariance
-
-`result.estimate` is the final accepted estimate. `result.estimate.orbit` is its orbit state. In the default `DCSolver` path, it is a `State` object with `frame=BCRS`.
+| Field | Meaning |
+| --- | --- |
+| `fit.converged` | `True` if the solve stopped with `correction_converged` or `rms_stagnated`. |
+| `fit.history.termination_reason` | Stopping reason (`correction_converged`, `rms_stagnated`, `max_iters_reached`, `damping_failed`, `nonfinite_model`, `linear_solve_failed`, or `insufficient_observations`). |
+| `fit.history.steps` | Total accepted Levenberg-Marquardt steps accumulated over all outlier passes. |
+| `fit.history.outlier_iterations` | Number of outer outlier-rejection passes evaluated. |
+| `fit.history.covariance_valid` | `True` if the column-scaled weighted Jacobian has full column rank. |
+| `fit.history.covariance_rank` | Numerical rank of the column-scaled weighted Jacobian. |
+| `fit.history.covariance_condition` | Condition number of the column-scaled weighted Jacobian. |
 
 ```python
-orbit = result.estimate.orbit
-unc = result.estimate.uncertainties
+hist = fit.history
+metrics = fit.residuals.summary_metrics()
 
-print("EPOCH_TDB_JD", f"{float(orbit.tdb.jd):.9f}")
-print("FRAME", orbit.frame.name)
-print("POS_AU", [round(float(x), 9) for x in orbit.pos.tolist()])
-print("VEL_AU_PER_D", [round(float(x), 9) for x in orbit.vel.tolist()])
-print("N_UNCERTAINTIES", len(unc))
-print("COV_POST_SHAPE", tuple(result.estimate.cov_mat_post.shape))
-print("MODEL_PARAM_NAMES", result.estimate.model_param_names)
-print("MODEL_PARAMS", result.estimate.model_params.tolist())
+print(f"Converged:        {fit.converged} ({hist.termination_reason})")
+print(f"LM steps/passes:  {int(hist.steps)} / {int(hist.outlier_iterations)}")
+print(f"Normalized RMS:   {fit.normalized_rms:.4f}")
+print(
+    f"Covariance valid: {bool(hist.covariance_valid)} "
+    f"(rank={int(hist.covariance_rank)}, cond={float(hist.covariance_condition):.3e})"
+)
+print(
+    f"Active inliers:   {metrics['num_inliers']} / {metrics['num_observations']} "
+    f"(auto_outliers={metrics['num_auto_outliers']})"
+)
+print(
+    f"Residual RMS:     optical={metrics['optical_rms_arcsec']:.3f} arcsec, "
+    f"delay={metrics['delay_rms_us']:.3f} us, Doppler={metrics['doppler_rms_hz']:.3f} Hz"
+)
 ```
 
 ```text title="Output"
-EPOCH_TDB_JD 2460762.500000000
-FRAME BCRS
-POS_AU [-1.106644219, -0.13528989, -0.039702689]
-VEL_AU_PER_D [0.014502814, -0.011577568, -0.00660712]
-N_UNCERTAINTIES 6
-COV_POST_SHAPE (6, 6)
-MODEL_PARAM_NAMES []
-MODEL_PARAMS []
+Converged:        True (correction_converged)
+LM steps/passes:  7 / 2
+Normalized RMS:   0.2916
+Covariance valid: True (rank=6, cond=7.293e+02)
+Active inliers:   805 / 807 (auto_outliers=2)
+Residual RMS:     optical=0.422 arcsec, delay=0.473 us, Doppler=0.327 Hz
 ```
 
-The estimate fields mean:
+Here the scaled Jacobian has full rank 6 and a modest condition number of $7.29 \times 10^2$. All 6 orbital coordinates
+are therefore well constrained by the optical and radar arc. If `fit.history.covariance_valid` is `False`, do not treat
+`fit.uncertainties` or `fit.covariance` as physical error bars.
 
-- `orbit`: fitted orbit.
-- `model_params`: fitted force-model parameters other than the six orbit parameters. It is empty for a Cartesian-only fit.
-- `model_param_names`: names for `model_params`.
-- `cov_mat_post`: posterior covariance matrix after applying the post-fit residual scale.
-- `uncertainties`: square root of the diagonal of `cov_mat_post`.
+## 2. Read fitted parameters and formal vs. posterior covariance
 
-The uncertainty vector has one entry for each estimated parameter. For a Cartesian-only fit, its length is `6`.
+`OrbitFit` exposes both typed physical objects (`fit.orbit`, `fit.bcrs_state`, `fit.force_model`, `fit.photocenter`)
+and named dictionaries (`fit.parameters`, `fit.uncertainties`) aligned with `fit.parameter_names`:
 
-For a fit with fitted force-model parameters, read [Estimate Nongravitational Parameters In Differential Correction](estimate-nongravitational-parameters-in-differential-correction.md).
-
-## 3. Inspect the MPC quality code
-
-`result.quality_code` is the IAU MPC Uncertainty Parameter `U`. Its range is `0` to `9`. A smaller value means a better constrained orbit. A value of `9` means a poorly constrained orbit. See the MPC reference for the `U` value: [MPC U value](https://www.minorplanetcenter.net/iau/info/UValue.html).
+- `fit.covariance` is the formal (prior-weight) covariance matrix computed from the adopted observation weights.
+- `fit.covariance_posterior` scales `fit.covariance` by $\max(\chi^2 / \nu, 1.0)$. It increases $1\sigma$ uncertainties
+  by $\sqrt{\max(\chi^2 / \nu, 1.0)}$ if the reduced chi-square exceeds 1 without artificially reducing them if
+  $\chi^2 / \nu < 1$.
+- `fit.uncertainties` returns the formal $1\sigma$ standard deviations $\sqrt{\mathrm{diag}(\text{covariance})}$.
 
 ```python
-print("QUALITY_CODE", int(result.quality_code))
+import numpy as np
+
+print(f"Representation:      {fit.orbit.frame.name}")
+print(f"Parameter names:     {fit.parameter_names}")
+print(f"Formal cov shape:    {tuple(fit.covariance.shape)}")
+print(f"Posterior cov shape: {tuple(fit.covariance_posterior.shape)}")
+print(
+    "Formal vs posterior x sigma (au):",
+    f"{fit.uncertainties['x']:.4e}",
+    "vs",
+    f"{float(np.sqrt(fit.covariance_posterior[0, 0])):.4e}",
+)
 ```
 
 ```text title="Output"
-QUALITY_CODE 9
+Representation:      BCRS
+Parameter names:     ('x', 'y', 'z', 'vx', 'vy', 'vz')
+Formal cov shape:    (6, 6)
+Posterior cov shape: (6, 6)
+Formal vs posterior x sigma (au): 7.2740e-08 vs 7.2740e-08
 ```
 
-## 4. Inspect residual blocks
+Since `normalized_rms` is 0.2916 (giving a reduced chi-square $\chi^2 / \nu \approx 0.085 < 1.0$), the posterior scale
+factor clamps at 1.0. Therefore, the formal and posterior uncertainties are identical. To fit parameters and formal
+covariance directly in Keplerian elements or another reference frame, configure `orbit_representation` on
+`OrbitEstimator` (see
+[Differential Correction](run-differential-correction-from-an-initial-orbit.md#4-choose-the-reference-epoch-and-orbit-representation)).
 
-`DCResult` stores optical and radar results in separate blocks.
+## 3. Propagate states and generate ephemerides from the fit
+
+`OrbitFit` provides direct helper methods for downstream orbit propagation and ephemeris generation. `fit.small_body()`
+wraps `fit.bcrs_state` in an unpropagated `SmallBody` for custom propagation setups, while `fit.propagate(...)`,
+`fit.state(...)`, and `fit.ephemeris_generator(...)` propagate the center-of-mass trajectory using the fitted orbit
+and fitted `force_model`:
 
 ```python
-print("OPTICAL", result.optical.n_inliers, result.optical.n_obs)
-print("RADAR", result.radar.n_inliers, result.radar.n_obs)
-print("OPTICAL_WEIGHTED_RMS", f"{result.optical.weighted_rms:.6f}")
-print("OPTICAL_UNWEIGHTED_RMS_RAD", f"{result.optical.unweighted_rms:.6e}")
+from difforb.body import Site
+from difforb.core import Time
+
+# 1. Propagate to a new epoch
+t_check = Time.from_utc_date(2025, 4, 15)
+state_check = fit.state(t_check)
+print("BCRS state at 2025-04-15 UTC:")
+print("  pos (au):  ", [round(float(x), 7) for x in state_check.pos.tolist()])
+print("  vel (au/d):", [round(float(x), 7) for x in state_check.vel.tolist()])
+
+# 2. Generate optical ephemerides from the fitted orbit
+gen = fit.ephemeris_generator(Time.from_utc_date(2025, 3, 25), Time.from_utc_date(2025, 5, 1))
+opt_tbl = gen.optical_table(t_check, Site.from_code("327"))
+print("Xinglong (327) optical prediction at 2025-04-15 UTC:")
+print(f"  Astrometric RA  (deg): {float(opt_tbl.astrometric_ra):.6f}")
+print(f"  Astrometric Dec (deg): {float(opt_tbl.astrometric_dec):.6f}")
+print(f"  Range delta (au):      {float(opt_tbl.delta):.6f}")
 ```
 
 ```text title="Output"
-OPTICAL 80 80
-RADAR 0 0
-OPTICAL_WEIGHTED_RMS 0.000002
-OPTICAL_UNWEIGHTED_RMS_RAD 2.235370e-06
+BCRS state at 2025-04-15 UTC:
+  pos (au):   [-0.7995088, -0.333575, -0.1547741]
+  vel (au/d): [0.0199673, -0.0101481, -0.0060292]
+Xinglong (327) optical prediction at 2025-04-15 UTC:
+  Astrometric RA  (deg): 27.241120
+  Astrometric Dec (deg): 6.735440
+  Range delta (au):      0.130378
 ```
 
-Each residual block also stores one rejection metric per observation and the `inlier_masks` field for the final fit.
+The returned `EphemerisGenerator` supports the full optical, radar, vector, osculating-element, apsides, and
+close-approach table methods covered in the Ephemeris Products guides. For per-observation residuals and outlier views
+in `fit.residuals`, see [Observatory and Tracklet Residuals](analyze-residuals-by-observatory-and-tracklet.md). For computing alternative fits with `fit.refit(...)` and comparing solutions, see
+[Refitting and Solution Comparison](refit-and-compare-orbit-solutions.md). For exporting `fit.prior(...)` or
+`fit.posterior(...)`, see [Priors and Differentiable Posteriors](use-priors-and-differentiable-posteriors.md).
 
-```python
-print("OPTICAL_INLIERS", result.optical.n_inliers, result.optical.n_obs)
-print("OPTICAL_OUTLIERS", result.optical.n_outliers)
-print("OPTICAL_METRIC_HEAD", [round(float(x), 6) for x in result.optical.metrics[:5].tolist()])
-print("OPTICAL_MASK_HEAD", result.optical.inlier_masks[:10].tolist())
-```
+## See Also
 
-```text title="Output"
-OPTICAL_INLIERS 80 80
-OPTICAL_OUTLIERS 0
-OPTICAL_METRIC_HEAD [0.074983, 0.056159, 0.253836, 0.008104, 0.004224]
-OPTICAL_MASK_HEAD [True, True, True, True, True, True, True, True, True, True]
-```
-
-A `True` value in `inlier_masks` means the observation was used in the final fit. `OPTICAL_INLIERS 80 80` and
-`OPTICAL_OUTLIERS 0` mean all 80 optical observations were used.
-
-The optical result block, `optical`, has these fields:
-
-- `residuals`: optical residuals in radians. It has two columns: right ascension and declination.
-- `normalized_residuals`: dimensionless optical residuals made from the residuals and the adopted weights.
-- `weighted_rms`: weighted RMS of the optical residuals in the block.
-- `unweighted_rms`: unweighted RMS of the optical residuals in radians.
-- `inlier_masks`: boolean field. `True` means the observation was used by the final fit.
-- `metrics`: rejection metric for each observation.
-- `n_obs`: number of observations in the block.
-- `n_inliers`: number of observations used in the final fit.
-- `n_outliers`: number of observations rejected from the final fit.
-
-The radar result block has these fields:
-
-- `residuals`: radar residuals. Delay and Doppler rows use their own units.
-- `normalized_residuals`: dimensionless radar residuals made from the residuals and the adopted weights.
-- `inlier_masks`: boolean field. `True` means the observation was used by the final fit.
-- `metrics`: rejection metric for each radar observation.
-- `delay_weighted_rms`: weighted RMS for delay observations.
-- `delay_unweighted_rms`: unweighted RMS for delay observations.
-- `doppler_weighted_rms`: weighted RMS for Doppler observations.
-- `doppler_unweighted_rms`: unweighted RMS for Doppler observations.
-- `n_obs`: number of radar observations.
-- `n_inliers`: number of radar observations used in the final fit.
-- `n_outliers`: number of radar observations rejected from the final fit.
-
-## 5. Convert orbit representation
-
-Use `transform(...)` to move the result to another frame or to Keplerian elements. The covariance matrix is propagated with the Jacobian of the same transform. DiffOrb computes this Jacobian with JAX automatic differentiation, as it does for differential-correction Jacobians.
-
-`DCResult.transform(...)` accepts one argument:
-
-- `target`: a `Frame` object or the `KepElement` class. Use `KepElement` when you want Keplerian elements. Use a frame object when you want a `State` object in another frame.
-
-```python
-from difforb.core import KepElement
-
-kep_result = result.transform(KepElement)
-kep = kep_result.estimate.orbit
-
-print("A_AU", f"{float(kep.a):.9f}")
-print("E", f"{float(kep.e):.9f}")
-print("INC_DEG", f"{float(kep.inc * 180.0 / 3.141592653589793):.9f}")
-```
-
-```text title="Output"
-A_AU 2.033934810
-E 0.736058905
-INC_DEG 4.904109856
-```
-
-`transform(...)` returns a new `DCResult`. It does not change `result` in place.
-
-In the returned object, only these values differ from the original result:
-
-- `estimate.orbit`
-- `estimate.cov_mat_post`
-
-These values do not change:
-
-- `estimate.model_params`
-- `estimate.model_param_names`
-- `optical`
-- `radar`
-- `lsq_diagnostics`
-- `normalized_residual_rms`
-
-## Verification
-
-The snippets above were checked with the `DCResult` from [Run Differential Correction From An Initial Orbit](run-differential-correction-from-an-initial-orbit.md). That run used a local `2025_BC10-online.psv` file saved from the online loader and a local `de441.bsp` kernel.
-
-## Common Mistakes
-
-- Do not use `normalized_residual_rms` alone as a convergence flag.
-- If `cov_valid` is false, do not report values made from uncertainties as physical results.
-- `lsq_iterations` counts inner least-squares iterations. It does not count rejected damping trials.
-- `outlier_iterations` counts outer outlier-rejection iterations. It does not count least-squares steps.
-
-## Next Steps
-
-- Return to [Configure Outlier Rejection For Orbit Determination](configure-outlier-rejection-for-orbit-determination.md) when you need to change the policy.
-- Continue to [Analyze Residuals By Station And Tracklet](analyze-residuals-by-station-and-tracklet.md) when you need row-level checks.
-- Use the [OD API](../api/od.md) for details on `DCResult`, estimates, diagnostics, and
-  analyzer objects.
+- [Differential Correction](../concepts/differential-correction.md): formal versus posterior covariance and convergence
+  criteria.
+- [Observatory and Tracklet Residuals](analyze-residuals-by-observatory-and-tracklet.md): filtering and grouping
+  `fit.residuals` and evaluating new observations.
+- [Refitting and Solution Comparison](refit-and-compare-orbit-solutions.md): computing alternative fits with
+  `fit.refit(...)` and comparing solutions with `OrbitComparison`.
+- [Priors and Differentiable Posteriors](use-priors-and-differentiable-posteriors.md): applying `GaussianPrior`,
+  running sequential updates, and exporting `OrbitPosterior`.
+- [Orbit Determination API](../api/od.md): complete signatures of `OrbitFit`.

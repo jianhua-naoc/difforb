@@ -1,33 +1,33 @@
-# Ephemeris Products Workflow
+# Ephemeris Products
 
-This workflow starts from one fixed orbit for `85472 Xizezong`. It propagates the orbit once. It then uses the same propagated trajectory to make optical, vector, radar, element, and event products.
+In DiffOrb, numerical propagation and ephemeris generation are decoupled: you integrate a target once to construct a
+dense trajectory, and then evaluate optical tables, state vector tables, planetary radar predictions, osculating
+elements, apsides, and close approaches without re-integrating. Below we propagate the main-belt asteroid
+**85472 Xizezong** over 10 years under the extended dynamical system, generate all major ephemeris products from that
+shared trajectory, and compare optical predictions with JPL Horizons for both **85472 Xizezong** and a 100-asteroid
+main-belt sample.
 
-The final stage compares the optical output with JPL Horizons for the same target and for a fixed sample of `100`
-numbered main-belt asteroids.
+!!! note
+    This workflow requires `de441.bsp`, `sb441-n16.bsp`, and local EOP data (see
+    [SPK Kernels and Major Bodies](../guides/load-spk-kernels-and-query-major-bodies.md) and
+    [Earth Orientation Data (EOP)](../guides/configure-earth-orientation-data.md)). The external JPL Horizons
+    comparisons in Section 5 also require `astroquery`, `astropy`, `numpy`, `matplotlib`, `requests`, and `tqdm`
+    with network access.
 
-## Prerequisites
+## 1. Build and propagate the target once
 
-- Activate the project environment described in [Installation](../installation.md).
-- Use a planetary SPK kernel such as `DE441`.
-- Use a small-body SPK kernel such as `SB441-N16`.
-- Make Earth orientation data available through `difforb.core.eop`.
-- For the Horizons comparison, install `astroquery`, `astropy`, `numpy`, `matplotlib`, and `tqdm`.
-- For the Horizons comparison, allow network access to JPL Horizons.
-
-This workflow uses `DE441` for planets and the Moon. It uses `SB441-N16` for the 16 small-body perturbers used by `DynamicSystem.from_extended_system()`.
-
-## Build And Propagate The Target
-
-Use the fixed `BCRS` state below as the starting orbit. The state comes from JPL Horizons at `2461000.5 TDB`, which Horizons labels as `2025-Nov-21.0`.
-
-The workflow propagates the body to `2035-11-26 UTC`. The extra day keeps the light-time solve inside the stored trajectory for the Horizons comparison.
+Start from a fixed JPL Horizons `BCRS` state of **85472 Xizezong** at TDB JD 2461000.5 (2025 November 21.0 TDB) and
+propagate forward to 2035 November 26 UTC under `DynamicSystem.from_extended_system()` with 15th-order
+`GaussRadauIntegrator` (`GR15`, `tol=1e-12`). Starting 1 day before the first observation epoch (2025 November 22 UTC)
+and extending 1 day past the final query epoch (2035 November 25 UTC) keeps all light-time iterations and event
+searches inside the dense interpolation window:
 
 ```python
+from difforb.body import SmallBody
 from difforb.core import BCRS, State, Time
 from difforb.dynamics import DynamicSystem
 from difforb.ephemeris import EphemerisGenerator
 from difforb.integrator import GaussRadauIntegrator
-from difforb.body import SmallBody
 from difforb.spk import set_default_ephemeris
 
 set_default_ephemeris([
@@ -36,7 +36,6 @@ set_default_ephemeris([
 ])
 
 t0 = Time.from_tdb_jd(2461000.0, 0.5)
-
 orbit0 = State(
     tdb=t0.tdb(),
     pos=[
@@ -52,12 +51,10 @@ orbit0 = State(
     frame=BCRS,
 )
 
-dynamic_system = DynamicSystem.from_extended_system()
-force_model = dynamic_system.build_force_model()
-integrator = GaussRadauIntegrator(tol=1e-12)
+force_model = DynamicSystem.from_extended_system().build_force_model()
+integrator = GaussRadauIntegrator()
 
-body = SmallBody(orbit0)
-body = body.propagate(
+body = SmallBody.create(orbit0).propagate(
     t_start=t0.tdb(),
     t_end=Time.from_utc_date(2035, 11, 26).tdb(),
     force_model=force_model,
@@ -65,73 +62,61 @@ body = body.propagate(
 )
 
 generator = EphemerisGenerator(body)
-print(body.trajectory is not None)
+print("Trajectory ready:", body.trajectory is not None)
 ```
 
 ```text title="Output"
-True
+Trajectory ready: True
 ```
 
-From this point on, all products use the same propagated `body`.
+All remaining ephemeris products reuse `generator` and its stored dense trajectory.
 
-## Make An Optical Table
+## 2. Generate an optical table and a state vector table
 
-Use Xinglong Station (`327`) as the observer. Sample the target every ten days in `UTC`.
+Evaluate optical astrometric coordinates every 10 days over 10 years from Xinglong Observatory (code `327`), and build
+the corresponding state vector table on the same UTC grid (see
+[Optical and Vector Ephemerides](../guides/get-optical-outputs-in-observer-and-vector-modes.md)):
 
 ```python
 import jax.numpy as jnp
+import numpy as np
 
 from difforb.body import Site
-from difforb.core import Time
 
 observer = Site.from_code("327").require_ground()
 t_obs_start = Time.from_utc_date(2025, 11, 22)
 t_obs = t_obs_start + jnp.arange(0.0, 3650.0, 10.0)
 
 optical = generator.optical_table(t_obs, observer)
-
-print(float(optical.astrometric_ra[0]))
-print(float(optical.astrometric_dec[0]))
-print(float(optical.delta[0]))
-print(float(optical.elongation[0]))
-```
-
-```text title="Output"
-299.63079154708237
--12.728699350320287
-2.4837233057400416
-59.85538434604309
-```
-
-These values are `astrometric_ra`, `astrometric_dec`, `delta`, and `elongation`. Angles are in degrees. `delta` is in `au`.
-
-## Make A Vector Table
-
-Use a vector table when you need relative states instead of sky angles.
-
-```python
-import numpy as np
-
 vector_table = generator.vector_table(t_obs, observer)
 
-print(float(vector_table.light_time[0]))
-print(np.asarray(vector_table.astrometric.pos[0], dtype=float))
-print(np.asarray(vector_table.apparent.vel[0], dtype=float))
+print("Astrometric RA (deg): ", float(optical.astrometric_ra[0]))
+print("Astrometric Dec (deg):", float(optical.astrometric_dec[0]))
+print("Topocentric dist (au):", float(optical.delta[0]))
+print("Solar elongation (deg):", float(optical.elongation[0]))
+print("One-way light time (d):", float(vector_table.light_time[0]))
+print("Astrometric pos (au): ", np.asarray(vector_table.astrometric.pos[0], dtype=float))
+print("Apparent vel (au/d):  ", np.asarray(vector_table.apparent.vel[0], dtype=float))
 ```
 
 ```text title="Output"
-0.014344789725735281
-[ 1.19779699 -2.10586811 -0.54725073]
-[ 0.0240664  -0.00070639  0.00058723]
+Astrometric RA (deg):  299.63079154708237
+Astrometric Dec (deg): -12.728699350320287
+Topocentric dist (au): 2.4837233057400416
+Solar elongation (deg): 59.85538434604309
+One-way light time (d): 0.014344789725735281
+Astrometric pos (au):  [ 1.19779699 -2.10586811 -0.54725073]
+Apparent vel (au/d):   [ 0.0240664  -0.00070639  0.00058723]
 ```
 
-These values are `light_time`, `astrometric.pos`, and `apparent.vel`. Light time is in days. Position is in `au`. Velocity is in `au / day`.
+At the opening epoch (2025 November 22 UTC), **85472 Xizezong** is at a topocentric distance of 2.484 au (20.66 minutes
+one-way light time) and a solar elongation of 59.86 degrees.
 
-## Make A Radar Prediction
+## 3. Compute a theoretical monostatic radar prediction
 
-Use DSS-14 (`253`) as both transmitter and receiver. Use `8560 MHz` as the transmit frequency.
-
-For this main-belt target, treat the result as a theoretical radar prediction.
+Using the same `generator`, evaluate a theoretical monostatic Goldstone DSS-14 (code `253`, 8560 MHz carrier
+frequency) receive-epoch radar table on 2025 December 1 UTC (see
+[Planetary Radar Ephemerides](../guides/get-radar-outputs-in-monostatic-and-bistatic-geometry.md)):
 
 ```python
 radar_site = Site.from_code("253").require_ground()
@@ -144,49 +129,35 @@ radar = generator.radar_table(
     tx_freq=8.56e9,
 )
 
-print(float(radar.radar_delay))
-print(float(radar.radar_range))
-print(float(radar.radar_doppler))
-print(float(radar.radar_rate))
+print("Radar delay (us):  ", float(radar.radar_delay))
+print("Two-way range (au):", float(radar.radar_range))
+print("Doppler shift (Hz):", float(radar.radar_doppler))
+print("Two-way rate (au/d):", float(radar.radar_rate))
 ```
 
 ```text title="Output"
-2586838645.3943214
-5.183995683383441
--1173883.335861241
-0.02374434567641431
+Radar delay (us):   2586838645.3943214
+Two-way range (au): 5.183995683383441
+Doppler shift (Hz): -1173883.335861241
+Two-way rate (au/d): 0.02374434567641431
 ```
 
-These values are `radar_delay`, `radar_range`, `radar_doppler`, and `radar_rate`. The units are microseconds, `au`, `Hz`, and `au / day`. The table also includes transmitter pointing fields `tx_azimuth` and `tx_elevation`, and receiver pointing fields `rx_azimuth` and `rx_elevation`, all in degrees.
+At 5.184 au two-way range, the round-trip light time is 2586.84 s (about 43.11 minutes). The returned `RadarTable`
+also provides transmitter pointing (`tx_azimuth`, `tx_elevation`) and receiver pointing (`rx_azimuth`, `rx_elevation`)
+in degrees.
 
-## Make An Element Table
+## 4. Extract osculating elements and search for orbital events
 
-Convert the propagated state to heliocentric ecliptic osculating elements.
-
-```python
-t_elem = Time.from_tdb_date(2026, 7, 1)
-elements = generator.elements_table(t_elem.tdb())
-
-print(float(elements.a))
-print(float(elements.e))
-print(float(elements.inc))
-```
-
-```text title="Output"
-2.3099264144840133
-0.20294990321914474
-0.16238174175527775
-```
-
-These values are `a`, `e`, and `inc`. The semi-major axis is in `au`. The inclination is in radians.
-
-## Search For Events
-
-Use the same trajectory to search for heliocentric apsides and close approaches to Earth.
+`generator.elements_table(...)` converts the dense trajectory to heliocentric ecliptic-of-J2000.0 osculating elements
+at any requested `TDBView` epoch. `find_apsides(...)` and `find_close_approaches(...)` locate heliocentric perihelia or
+aphelia and planetary close approaches directly from the same trajectory (see
+[Elements, Apsides, and Close Approaches](../guides/elements-apsides-and-close-approaches.md)):
 
 ```python
 from difforb.body import EphemerisBody
-import numpy as np
+
+t_elem = Time.from_tdb_date(2026, 7, 1)
+elements = generator.elements_table(t_elem.tdb())
 
 sun = EphemerisBody("sun")
 earth = EphemerisBody("earth")
@@ -201,32 +172,41 @@ close = generator.find_close_approaches(
     max_events=3,
 )
 
-print(np.asarray(apsides.valid.t_apsides.jd, dtype=float))
-print(np.asarray(apsides.valid.distance, dtype=float))
-print(np.asarray(close.valid.t_close.jd, dtype=float))
-print(np.asarray(close.valid.distance, dtype=float))
-print(np.asarray(close.valid.relative_velocity, dtype=float))
+print("Osculating a (au):", float(elements.a))
+print("Osculating e:     ", float(elements.e))
+print("Osculating i (rad):", float(elements.inc))
+print("Apside epochs (TDB JD):", np.asarray(apsides.valid.t_apsides.jd, dtype=float))
+print("Apside distances (au): ", np.asarray(apsides.valid.distance, dtype=float))
+print("Close-approach epochs (TDB JD):", np.asarray(close.valid.t_close.jd, dtype=float))
+print("Close-approach distances (au): ", np.asarray(close.valid.distance, dtype=float))
+print("Close-approach rel vel (au/d): ", np.asarray(close.valid.relative_velocity, dtype=float))
 ```
 
 ```text title="Output"
-[2461426.15370567 2462066.9021046  2462708.63990151]
-[2.77863543 1.84195244 2.77879022]
-[2461350.61712342 2461826.37614569 2462388.18797333]
-[1.76941689 1.26527174 1.42852572]
-[0.00828067 0.00579234 0.00638136]
+Osculating a (au): 2.3099264144840133
+Osculating e:      0.20294990321914474
+Osculating i (rad): 0.16238174175527775
+Apside epochs (TDB JD): [2461426.15370567 2462066.9021046  2462708.63990151]
+Apside distances (au):  [2.77863543 1.84195244 2.77879022]
+Close-approach epochs (TDB JD): [2461350.61712342 2461826.37614569 2462388.18797333]
+Close-approach distances (au):  [1.76941689 1.26527174 1.42852572]
+Close-approach rel vel (au/d):  [0.00828067 0.00579234 0.00638136]
 ```
 
-The first two arrays are apside epochs and distances. The next three arrays are close-approach epochs, distances, and relative velocities. Epochs are `TDB` Julian dates. Distances are in `au`. Relative velocities are in `au / day`.
+The first 3 heliocentric apsides alternate between aphelion (2.779 au) and perihelion (1.842 au), matching
+$a(1 \pm e) \approx 2.310 \times (1 \pm 0.203)$. The closest Earth encounter in the first 3 approaches occurs at JD
+2461826.38 TDB at 1.265 au with a relative speed of 0.00579 $\mathrm{au}\,\mathrm{day}^{-1}$.
 
-## Compare With JPL Horizons
+## 5. Compare optical ephemerides with JPL Horizons
 
-### Compare One Target
+### Single-target 10-year comparison (**85472 Xizezong**)
 
-Use the same target, observer, and daily `UTC` grid in Horizons. Compare DiffOrb astrometric `RA` and `DEC` with Horizons `RA` and `DEC`.
+Compare DiffOrb daily astrometric RA and Dec at Xinglong Observatory (`327`) with JPL Horizons over 3650 consecutive
+days:
 
 ```python
 import astropy.units as u
-import numpy as np
+import matplotlib.pyplot as plt
 from astropy.coordinates import SkyCoord
 from astroquery.jplhorizons import Horizons
 
@@ -260,30 +240,29 @@ horizons_astrometric = SkyCoord(
 separation = difforb_astrometric.separation(horizons_astrometric).to(u.mas)
 values = separation.value
 
-print("COUNT", len(values))
+print("Daily epochs:", len(values))
 print(
-    "MIN_MAX_MEDIAN_P95",
+    "Min / Max / Median / P95 (mas):",
     float(values.min()),
     float(values.max()),
     float(np.median(values)),
     float(np.percentile(values, 95)),
 )
-print("FIRST3", values[:3])
-print("HORIZONS0", float(eph["RA"][0]), float(eph["DEC"][0]))
+print("First 3 separations (mas):", values[:3])
+print("Horizons epoch 0 RA/Dec (deg):", float(eph["RA"][0]), float(eph["DEC"][0]))
 ```
 
-```text title="Output"
-COUNT 3650
-MIN_MAX_MEDIAN_P95 0.0002265390586468172 0.2688633196678126 0.03117657213906492 0.15746311558315265
-FIRST3 [0.00397177 0.00392566 0.00597746]
-HORIZONS0 299.630791546 -12.72869935
+```text title="Reference output"
+Daily epochs: 3650
+Min / Max / Median / P95 (mas): 0.0002265390586468172 0.2688633196678126 0.03117657213906492 0.15746311558315265
+First 3 separations (mas): [0.00397177 0.00392566 0.00597746]
+Horizons epoch 0 RA/Dec (deg): 299.630791546 -12.72869935
 ```
 
-The separation is in milliarcseconds. In this run, it stays below `0.3 mas` over `3650` daily epochs.
+Over the full 10-year span (3650 daily epochs), the angular separation between DiffOrb and JPL Horizons has a median of
+0.031 mas, a 95th percentile of 0.157 mas, and a maximum of 0.269 mas.
 
 ```python
-import matplotlib.pyplot as plt
-
 years = (epochs_utc_jd - epochs_utc_jd[0]) / 365.25
 
 fig, ax = plt.subplots()
@@ -297,16 +276,14 @@ ax.set_ylim(0.0, 0.3)
 
 ![Astrometric separation between DiffOrb and JPL Horizons for 85472 Xizezong](../assets/85472-xizezong-optical-vs-horizons.png)
 
-### Compare 100 Numbered Main-Belt Asteroids
+### Batched 100-target main-belt comparison
 
-This check draws `100` numbered main-belt asteroids with a fixed seed and the `MBA` class from the
-[JPL Small-Body Database](https://ssd-api.jpl.nasa.gov/doc/sbdb_filter.html). The numbered-asteroid range is stored with
-the validation run, and the `16` asteroid perturbers represented by `SB441-N16` are excluded. For each target, query one
-Horizons `BCRS` Cartesian state at a common initial epoch, propagate the complete batch in DiffOrb, and compare the
-astrometric optical output with Horizons.
-
-Use one fixed `TDB` initial epoch for all target states and one fixed `UTC` grid for the observer ephemerides. The
-observer is Xinglong Station (`327`).
+To validate batch propagation and batched optical tables on a broader population, draw 100 numbered main-belt asteroids
+(`MBA` orbit class from the [JPL Small-Body Database](https://ssd-api.jpl.nasa.gov/doc/sbdb_filter.html)) with a fixed
+random seed while excluding the 16 perturbing asteroids already carried by `SB441-N16`. Query 1 `BCRS` initial state
+for each asteroid at 2026 January 1 TDB, propagate all 100 targets together in 1 batched `SmallBody`, and compare
+10-day astrometric RA and Dec from batched optical tables over 10 years with JPL Horizons from Xinglong Observatory
+(`327`):
 
 ```python
 from pathlib import Path
@@ -319,7 +296,7 @@ random_seed = 43
 number_min = 1
 number_max = 895_910
 excluded_target_ids = {
-    1, 2, 3, 4, 7, 10, 15, 16, 31, 52, 65, 87, 88, 107, 511, 704
+    1, 2, 3, 4, 7, 10, 15, 16, 31, 52, 65, 87, 88, 107, 511, 704,
 }
 
 
@@ -360,11 +337,8 @@ horizons_range = {
 
 observer_code = "327"
 observer = Site.from_code(observer_code).require_ground()
-```
 
-Fetch one Horizons `BCRS` Cartesian state at the same `TDB` epoch for each target.
 
-```python
 def fetch_bcrs_state(target_id):
     table = Horizons(
         id=str(target_id),
@@ -388,9 +362,7 @@ def fetch_bcrs_state(target_id):
     }
 
 
-state_rows = []
-for target_id in tqdm(target_ids):
-    state_rows.append(fetch_bcrs_state(target_id))
+state_rows = [fetch_bcrs_state(target_id) for target_id in tqdm(target_ids)]
 
 initial_epoch_floor = np.floor(initial_epoch_jd)
 state_epoch = Time.from_tdb_jd(
@@ -400,31 +372,20 @@ state_epoch = Time.from_tdb_jd(
 
 initial_state = State(
     tdb=state_epoch.tdb(),
-    pos=np.column_stack(
-        [
-            [row["x"] for row in state_rows],
-            [row["y"] for row in state_rows],
-            [row["z"] for row in state_rows],
-        ]
-    ),
-    vel=np.column_stack(
-        [
-            [row["vx"] for row in state_rows],
-            [row["vy"] for row in state_rows],
-            [row["vz"] for row in state_rows],
-        ]
-    ),
+    pos=np.column_stack([
+        [row["x"] for row in state_rows],
+        [row["y"] for row in state_rows],
+        [row["z"] for row in state_rows],
+    ]),
+    vel=np.column_stack([
+        [row["vx"] for row in state_rows],
+        [row["vy"] for row in state_rows],
+        [row["vz"] for row in state_rows],
+    ]),
     frame=BCRS,
 )
-```
 
-Create one batched `SmallBody`, propagate it over the full comparison interval, and build one batched optical table.
-Start the stored trajectory before the first observer epoch so the light-time solve stays inside the propagated
-interval. The `grid=True` call returns one time series for each target.
-
-```python
-target_batch = SmallBody.create(initial_state)
-target_batch = target_batch.propagate(
+target_batch = SmallBody.create(initial_state).propagate(
     t_start=Time.from_utc_date(2025, 12, 20).tdb(),
     t_end=Time.from_utc_date(2036, 1, 3).tdb(),
     force_model=force_model,
@@ -437,17 +398,12 @@ difforb_optical = batch_generator.optical_table(
     observer,
     grid=True,
 )
-
 difforb_coord = SkyCoord(
     ra=np.asarray(difforb_optical.astrometric_ra, dtype=float) * u.deg,
     dec=np.asarray(difforb_optical.astrometric_dec, dtype=float) * u.deg,
     frame="icrs",
 )
-```
 
-Query Horizons for the same targets, observer, and `UTC` grid.
-
-```python
 horizons_ra = np.empty((len(target_ids), len(time_offsets)))
 horizons_dec = np.empty_like(horizons_ra)
 
@@ -478,24 +434,25 @@ horizons_coord = SkyCoord(
 
 separation = difforb_coord.separation(horizons_coord).to_value(u.mas)
 
-print("TARGETS", len(target_ids))
-print("EPOCHS", len(time_offsets))
-print("MEDIAN_MAS", float(np.median(separation)))
-print("P95_MAS", float(np.percentile(separation, 95)))
-print("P99_MAS", float(np.percentile(separation, 99)))
-print("MAX_MAS", float(np.max(separation)))
+print("Targets:", len(target_ids))
+print("Epochs: ", len(time_offsets))
+print("Median (mas):", float(np.median(separation)))
+print("P95 (mas):   ", float(np.percentile(separation, 95)))
+print("P99 (mas):   ", float(np.percentile(separation, 99)))
+print("Max (mas):   ", float(np.max(separation)))
 ```
 
-```text title="Output"
-TARGETS 100
-EPOCHS 365
-MEDIAN_MAS 0.039751306486715945
-P95_MAS 0.27954097710283615
-P99_MAS 0.49429578523240236
-MAX_MAS 1.077196629072347
+```text title="Reference output"
+Targets: 100
+Epochs:  365
+Median (mas): 0.039751306486715945
+P95 (mas):    0.27954097710283615
+P99 (mas):    0.49429578523240236
+Max (mas):    1.077196629072347
 ```
 
-Plot the epoch-wise percentile envelope and the cumulative distribution of all `100 x 365` separations.
+Over all 36,500 target-epoch pairs (100 asteroids by 365 epochs), the median separation from JPL Horizons is 0.040 mas,
+95 percent of pairs fall below 0.280 mas, 99 percent fall below 0.494 mas, and the maximum separation is 1.077 mas.
 
 ```python
 years = np.asarray(time_offsets, dtype=float) / 365.25
@@ -535,22 +492,25 @@ print(fig_path)
 
 ![Astrometric separation between DiffOrb and JPL Horizons for 100 numbered main-belt asteroids](../assets/numbered-small-bodies-vs-horizons.png)
 
-This batch comparison is a broad external check over the fixed main-belt sample. It is not a fixed acceptance test. The
-result can change when Horizons updates an orbit solution or when a different force model, observer, kernel set, target
-list, or software environment is used.
+This 100-target batch check serves as an external validation benchmark rather than a fixed unit test. Exact numbers can
+change if JPL Horizons updates an orbit solution or if a different dynamical model, SPK kernel set, or software version
+is used.
 
-## Result
+## Summary of Outputs
 
-This workflow produces these products from one propagated `SmallBody`:
+Propagating **85472 Xizezong** once and reusing `EphemerisGenerator(body)` (together with `batch_generator` for the
+100-asteroid sample) produces:
 
-- an optical table
-- a vector table
-- a radar prediction
-- an element table
-- apside and close-approach event tables
-- a Horizons comparison for optical astrometry
-- a 100-target Horizons comparison plot for numbered main-belt asteroids
+- Optical tables with astrometric and apparent sky coordinates (`optical_table`).
+- State vector tables and one-way light times (`vector_table`).
+- Monostatic or bistatic radar tables with radar delay, Doppler shift, and pointing (`radar_table`).
+- Heliocentric osculating-element tables (`elements_table`).
+- Heliocentric apsides tables and planetary close-approach tables (`find_apsides`, `find_close_approaches`).
+- Single-target and 100-target batched JPL Horizons validation plots.
 
-The numeric output above used `DE441`, `SB441-N16`, Xinglong Station (`327`), `85472 Xizezong`, and the fixed sample of
-`100` numbered main-belt asteroids. Small numerical differences can appear across platforms, JAX or XLA versions,
-dependency versions, and Horizons service revisions.
+## See Also
+
+- [Dynamical Models](../concepts/dynamical-models.md),
+  [Numerical Integrators and Dense Trajectories](../concepts/numerical-integrators-and-dense-trajectories.md),
+  [Light-Time Model](../concepts/light-time-model.md), and
+  [Ephemeris Products](../concepts/ephemeris-products.md): underlying models.

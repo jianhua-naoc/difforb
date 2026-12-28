@@ -1,203 +1,175 @@
-# Choose And Override Observation Weights
+# Observation Weighting
 
-This guide shows how to set observation weights automatically or manually in DiffOrb. It uses `/tmp/2025bc10-online-guide.psv` to show how weight results are organized, compare automatic weights with reported uncertainties, and change the weights for selected rows.
+Weighted least-squares orbit determination relies on realistic uncertainties for every optical and radar observation.
+DiffOrb separates weight assignment from the solver through composable `WeightPolicy` classes (`VFCC17WeightPolicy`,
+`ADESWeightPolicy`, `CometWeightPolicy`, and `InteractiveWeightPolicy`), demonstrated below on the **2025 BC10**
+observation data.
 
-## Prerequisites
+!!! note
+    The examples below reuse the loaded **2025 BC10** `ObservationData` (`obs`) from
+    [Loading and Filtering Observations](load-observations.md).
 
-- Activate the project environment described in [Installation](../installation.md).
-- Run [Load Online Observations From MPC And JPL](load-online-observations-from-mpc-and-jpl.md) first.
-- The example below uses `/tmp/2025bc10-online-guide.psv`.
-- Install the `weights` data set in the DiffOrb data directory, or pass an explicit rule-table path to
-  `VFCC17WeightPolicy(...)`.
-- Read [Weighting And Debiasing Models](../concepts/weighting-and-debiasing-models.md) first if you want more detail on the weighting models.
+## Built-In Weighting Policies
 
-## 1. Inspect weight blocks
+| Policy | Main use |
+| --- | --- |
+| `VFCC17WeightPolicy` | Default Vereš et al. (2017) statistical weighting for asteroid optical astrometry with $\sqrt{N/4}$ same-night deweighting. Radar observations use reported uncertainties. |
+| `ADESWeightPolicy` | Uses formal uncertainties and RA/Dec correlations reported directly in the ADES file (`NaN` for optical observations without reported errors). |
+| `CometWeightPolicy` | General rule table with a 1.0 arcsec optical default and $\sqrt{N/4}$ same-night deweighting suited to comet astrometry. |
+| `UnitWeightPolicy` | Abstract base class for single-source deterministic weighting policies (inherited by `VFCC17WeightPolicy`, `ADESWeightPolicy`, and `CometWeightPolicy`, and used for custom policies). |
+| `InteractiveWeightPolicy` | Wraps a default policy and adds per-observation manual uncertainties or alternate policy overrides keyed by `indices`. |
 
-DiffOrb provides several `WeightPolicy` classes for setting weights, such as `VFCC17WeightPolicy`, `ADESWeightPolicy`, and `InteractiveWeightPolicy`. They all use `weights(...)` to return a `WeightResult`. Like `ObservationData`, `WeightResult` keeps optical and radar data in separate arrays.
+## 1. Inspect `WeightResult` and compare built-in policies
 
-```python
-from difforb.astrometry import load_local_observations, VFCC17WeightPolicy
-
-obs = load_local_observations("/tmp/2025bc10-online-guide.psv")
-result = VFCC17WeightPolicy().weights(obs)
-
-print("OPTICAL_SHAPE", result.optical_uncertainties.shape)
-print("RADAR_SHAPE", result.radar_uncertainties.shape)
-print("OPTICAL_SOURCE_HEAD", result.optical_sources[:3])
-print("RADAR_SOURCE_HEAD", result.radar_sources[:3])
-```
-
-```text title="Output"
-OPTICAL_SHAPE (799, 2)
-RADAR_SHAPE (8,)
-OPTICAL_SOURCE_HEAD ['VFCC17' 'VFCC17' 'VFCC17']
-RADAR_SOURCE_HEAD ['VFCC17' 'VFCC17' 'VFCC17']
-```
-
-Optical uncertainties have two columns. Radar uncertainties have one value per row.
-
-## 2. Compare weight policies
-
-`VFCC17WeightPolicy` gives statistical optical uncertainties. `ADESWeightPolicy` uses the uncertainties already stored in each row.
-
-Read [Weighting And Debiasing Models](../concepts/weighting-and-debiasing-models.md) if you want more detail on the models behind `VFCC17WeightPolicy` and `ADESWeightPolicy`.
-
-```python
-import numpy as np
-
-from difforb.astrometry import load_local_observations, ADESWeightPolicy, VFCC17WeightPolicy
-
-obs = load_local_observations("/tmp/2025bc10-online-guide.psv")
-
-vfcc = VFCC17WeightPolicy().weights(obs)
-ades = ADESWeightPolicy().weights(obs)
-
-for idx in [7, 8, 9]:
-    vfcc_ra = float(np.rad2deg(vfcc.optical_uncertainties[idx, 0]) * 3600.0)
-    ades_ra = float(np.rad2deg(ades.optical_uncertainties[idx, 0]) * 3600.0)
-    print("ROW", idx, "VFCC17_RA", round(vfcc_ra, 3), "ADES_RA", round(ades_ra, 3))
-```
-
-```text title="Output"
-ROW 7 VFCC17_RA 0.5 ADES_RA 0.384
-ROW 8 VFCC17_RA 0.5 ADES_RA 0.765
-ROW 9 VFCC17_RA 0.5 ADES_RA 0.382
-```
-
-These rows have reported ADES uncertainties, so the two policies do not match.
-
-These row numbers come from the reference file saved on `2026-04-23`. If you save a new file later, the row numbers may change.
-
-## 3. Use `InteractiveWeightPolicy`
-
-Use `InteractiveWeightPolicy` when you want one default policy and then a few changes.
-
-Create `InteractiveWeightPolicy` with these parameters:
-
-- `default_policy` is required. It is the policy used for every row before any override is applied.
-- `additional_policies` is optional. Add other policies here if you want `select_scheme(...)` to switch rows to them.
-
-`InteractiveWeightPolicy` provides these interfaces:
-
-- `set_manual_optical(...)` sets manual uncertainties for selected optical rows.
-- `set_manual_radar(...)` sets a manual uncertainty for selected radar rows.
-- `select_scheme(...)` switches selected rows to a registered `WeightPolicy` from `default_policy` or `additional_policies`.
-- `restore_default_policy(...)` removes overrides and returns selected rows to the default policy. If you do not pass `input_index`, it clears every override.
-
-These interfaces select rows by `input_index`. `input_index` is the row number in the original observation file. You can get it from `obs.optical.input_indices`, `obs.radar.input_indices`, or `obs.to_dataframe(sort_by="input")`, as shown in [Load Local ADES Observations](load-local-ades-observations.md).
-
-### Set Manual Uncertainties
-
-The example below uses `set_manual_optical(...)`. Use `set_manual_radar(...)` the same way for `obs.radar` rows, but pass one uncertainty value instead of `ra_unc` and `dec_unc`.
-
-This example passes only `default_policy`, because manual uncertainties do not need any extra registered policy.
-
-```python
-import numpy as np
-
-from difforb.astrometry import load_local_observations, InteractiveWeightPolicy, VFCC17WeightPolicy
-
-obs = load_local_observations("/tmp/2025bc10-online-guide.psv")
-
-interactive = InteractiveWeightPolicy(default_policy=VFCC17WeightPolicy())
-interactive.set_manual_optical(
-    [10],
-    ra_unc=np.deg2rad(1.0 / 3600.0),
-    dec_unc=np.deg2rad(1.5 / 3600.0),
-)
-
-result = interactive.weights(obs)
-
-for idx in [9, 10]:
-    ra = float(np.rad2deg(result.optical_uncertainties[idx, 0]) * 3600.0)
-    dec = float(np.rad2deg(result.optical_uncertainties[idx, 1]) * 3600.0)
-    print("ROW", idx, "SOURCE", result.optical_sources[idx], "RA", round(ra, 3), "DEC", round(dec, 3))
-```
-
-```text title="Output"
-ROW 9 SOURCE VFCC17 RA 0.5 DEC 0.5
-ROW 10 SOURCE MANUAL RA 1.0 DEC 1.5
-```
-
-Row `10` now uses the manual uncertainties. Row `9` still uses `VFCC17`.
-
-### Select Another Policy
-
-Use `select_scheme(...)` when you want matching rows to use another `WeightPolicy`.
-
-This example selects all optical rows from station `W74` on `2025-03-03`. `day` and `day_end` define the time range. `optical` is the `obs.optical` table. `mask` selects the rows in that table that match both the time range and the station code. `selected_rows` are row positions inside the optical table. `indices` are `input_index` values from the original observation file.
-
-This example passes `additional_policies=[ades]`, because `select_scheme(...)` can only switch rows to a policy that was registered when `InteractiveWeightPolicy` was created.
+Calling `.weights(obs)` on any policy returns a `WeightResult` storing optical uncertainties in radians (shape
+`(N_optical, 2)`), radar uncertainties in native units ($\mu\mathrm{s}$ or Hz, shape `(N_radar,)`), optional correlations,
+timing uncertainties, and per-observation source labels:
 
 ```python
 import numpy as np
 
 from difforb.astrometry import (
-    load_local_observations,
     ADESWeightPolicy,
-    InteractiveWeightPolicy,
+    CometWeightPolicy,
     VFCC17WeightPolicy,
 )
-from difforb.core import Time
 
-obs = load_local_observations("/tmp/2025bc10-online-guide.psv")
+vfcc = VFCC17WeightPolicy().weights(obs)
+ades = ADESWeightPolicy().weights(obs)
+comet = CometWeightPolicy().weights(obs)
 
-vfcc = VFCC17WeightPolicy()
-ades = ADESWeightPolicy()
-interactive = InteractiveWeightPolicy(default_policy=vfcc, additional_policies=[ades])
+print(f"Optical uncertainties shape: {vfcc.optical_uncertainties.shape}, radar shape: {vfcc.radar_uncertainties.shape}")
+print("Sample optical sources:", vfcc.optical_sources[:3].tolist(), "| radar sources:", vfcc.radar_sources[:3].tolist())
 
-day = Time.from_ut_date(2025.0, 3.0, 3.0)
-day_end = day + 1.0
-optical = obs.optical
-mask = np.asarray((optical.t >= day) & (optical.t < day_end)) & (optical.rx_codes == "W74")
-selected_rows = np.flatnonzero(mask)
-indices = optical.input_indices[selected_rows]
-
-print("INDICES", indices)
-
-interactive.select_scheme(indices, ades)
-result = interactive.weights(obs)
-
-for row in selected_rows:
-    input_index = int(optical.input_indices[row])
-    ra = float(np.rad2deg(result.optical_uncertainties[row, 0]) * 3600.0)
-    dec = float(np.rad2deg(result.optical_uncertainties[row, 1]) * 3600.0)
+for idx in [7, 8, 9]:
     print(
-        "ROW", int(row),
-        "INPUT", input_index,
-        "SOURCE", result.optical_sources[row],
-        "RA", round(ra, 3),
-        "DEC", round(dec, 3),
+        f"  id={idx:2d}  "
+        f"VFCC17={float(np.rad2deg(vfcc.optical_uncertainties[idx, 0]) * 3600.0):.3f}\"  "
+        f"ADES={float(np.rad2deg(ades.optical_uncertainties[idx, 0]) * 3600.0):.3f}\"  "
+        f"Comet={float(np.rad2deg(comet.optical_uncertainties[idx, 0]) * 3600.0):.3f}\""
     )
 ```
 
 ```text title="Output"
-INDICES [47 48 49 50 51]
-ROW 47 INPUT 47 SOURCE ADES RA 0.037 DEC 0.042
-ROW 48 INPUT 48 SOURCE ADES RA 0.038 DEC 0.046
-ROW 49 INPUT 49 SOURCE ADES RA 0.035 DEC 0.046
-ROW 50 INPUT 50 SOURCE ADES RA 0.034 DEC 0.046
-ROW 51 INPUT 51 SOURCE ADES RA 0.036 DEC 0.041
+Optical uncertainties shape: (799, 2), radar shape: (8,)
+Sample optical sources: ['VFCC17', 'VFCC17', 'VFCC17'] | radar sources: ['ADES', 'ADES', 'ADES']
+  id= 7  VFCC17=0.500"  ADES=0.384"  Comet=1.000"
+  id= 8  VFCC17=0.500"  ADES=0.765"  Comet=1.000"
+  id= 9  VFCC17=0.500"  ADES=0.382"  Comet=1.000"
 ```
 
-## 4. Restore the default policy
+In the output above, `VFCC17WeightPolicy` assigns statistical weights (`'VFCC17'`) to optical observations while passing through
+the reported radar uncertainties (`'ADES'`). For observations 7 through 9, the reported ADES uncertainties vary from exposure to
+exposure (0.382 to 0.765 arcsec), while `VFCC17WeightPolicy` assigns 0.500 arcsec and `CometWeightPolicy` assigns
+1.000 arcsec.
 
-When you no longer need the overrides, use `restore_default_policy(...)` to return rows to `default_policy`. If you call `restore_default_policy()` with no argument, it returns every row to `default_policy`.
+## 2. Apply targeted overrides with `InteractiveWeightPolicy`
+
+If you want one baseline policy for the dataset together with selective adjustments for specific nights or
+observatories, wrap the baseline policy in `InteractiveWeightPolicy`.
+
+### `InteractiveWeightPolicy` constructor and methods
+
+| Member | Role |
+| --- | --- |
+| `InteractiveWeightPolicy(default_policy, additional_policies=None)` | Register the default policy and any extra policies available to `select_scheme(...)`. |
+| `set_manual_optical(indices, ra_unc, dec_unc, correlation=0.0)` | Override optical $1\sigma$ uncertainties (in radians) and optional RA/Dec correlation for the given `indices`. |
+| `set_manual_radar(indices, unc)` | Override radar $1\sigma$ uncertainty (in native $\mu\mathrm{s}$ or Hz) for the given `indices`. |
+| `select_scheme(indices, policy)` | Switch selected observations to one of the registered policy instances. |
+| `get_all_policy_results(obs)` | Evaluate every registered policy on `obs` and return a `{policy: WeightResult}` mapping for side-by-side inspection. |
+| `restore_default_policy(indices=None)` | Clear overrides for selected observations (or for all observations if omitted). |
+
+Below we register `VFCC17WeightPolicy` as the default and `ADESWeightPolicy` as an additional policy, set an explicit
+manual uncertainty on observation 10, and switch all observatory W74 observations from 2025 March 3 to reported ADES uncertainties
+using `obs.select(...).indices`:
 
 ```python
-interactive.restore_default_policy([7, 8, 9, 10])
+from difforb.astrometry import InteractiveWeightPolicy
+
+vfcc_policy = VFCC17WeightPolicy()
+ades_policy = ADESWeightPolicy()
+interactive = InteractiveWeightPolicy(
+    default_policy=vfcc_policy,
+    additional_policies=[ades_policy],
+)
+
+# 1. Manual uncertainty on one optical observation (in radians)
+interactive.set_manual_optical(
+    [10],
+    ra_unc=np.deg2rad(1.0 / 3600.0),
+    dec_unc=np.deg2rad(1.5 / 3600.0),
+)
+r_man = interactive.weights(obs)
+for idx in [9, 10]:
+    print(
+        f"  id={idx:2d}  source={r_man.optical_sources[idx]:6s}  "
+        f"sigma=({float(np.rad2deg(r_man.optical_uncertainties[idx, 0]) * 3600.0):.3f}\", "
+        f"{float(np.rad2deg(r_man.optical_uncertainties[idx, 1]) * 3600.0):.3f}\")"
+    )
+
+# 2. Switch one observatory's night to reported ADES uncertainties
+w74_ids = obs.select(observatory="W74", date="2025-03-03").indices
+print("\nW74 on 2025-03-03 indices:", w74_ids.tolist())
+interactive.select_scheme(w74_ids, ades_policy)
+r_sel = interactive.weights(obs)
+for idx in w74_ids:
+    pos = int(np.flatnonzero(obs.optical.indices == idx)[0])
+    print(
+        f"  id={int(idx):2d}  source={r_sel.optical_sources[pos]:6s}  "
+        f"sigma=({float(np.rad2deg(r_sel.optical_uncertainties[pos, 0]) * 3600.0):.3f}\", "
+        f"{float(np.rad2deg(r_sel.optical_uncertainties[pos, 1]) * 3600.0):.3f}\")"
+    )
 ```
 
-## Common Mistakes
+```text title="Output"
+  id= 9  source=VFCC17  sigma=(0.500", 0.500")
+  id=10  source=MANUAL  sigma=(1.000", 1.500")
 
-- The override methods take `input_index` values from the original observation file, not row positions inside one table.
-- `ADESWeightPolicy` can return `NaN` for rows with no reported uncertainty. Do not treat those rows as valid ADES-weight rows.
-- `set_manual_optical(...)` expects radians, not arcseconds.
-- `WeightResult` stores uncertainties. It also provides inverse-variance weights.
+W74 on 2025-03-03 indices: [47, 48, 49, 50, 51]
+  id=47  source=ADES    sigma=(0.037", 0.042")
+  id=48  source=ADES    sigma=(0.038", 0.046")
+  id=49  source=ADES    sigma=(0.035", 0.046")
+  id=50  source=ADES    sigma=(0.034", 0.046")
+  id=51  source=ADES    sigma=(0.036", 0.041")
+```
 
-## Next Steps
+In the output above, observation 10 switches from `VFCC17` (0.500 arcsec) to `MANUAL` (1.000 and 1.500 arcsec), while observation 9
+remains on `VFCC17`. For observatory W74 on 2025 March 3, the 5 selected observations (`indices` 47 through 51) switch to
+`ADES`, with reported $1\sigma$ uncertainties between 0.034 and 0.046 arcsec.
 
-- Continue to [Inspect Optical Debias Corrections](inspect-optical-debias-corrections.md) when you also need catalog corrections for `/tmp/2025bc10-online-guide.psv`.
-- Return to [Load Local ADES Observations](load-local-ades-observations.md) or [Load Online Observations From MPC And JPL](load-online-observations-from-mpc-and-jpl.md) when you still need to adjust `/tmp/2025bc10-online-guide.psv`.
-- Continue to [Orbit Determination Workflow](../workflows/orbit-determination-workflow.md) when you want to use the chosen policy in a full solve.
-- Use the [Weights API](../api/weights.md) for details on weight policies and `WeightResult`.
+!!! warning
+    `select_scheme(...)` checks object identity in `available_policies` (`default_policy` and `additional_policies`).
+    Therefore, reuse the exact policy instance passed to `InteractiveWeightPolicy(...)`. `set_manual_optical(...)`
+    expects uncertainties in radians, and all override methods expect stable `indices` rather than positional table
+    indices.
+
+## 3. Restore default weights
+
+To revert selected overrides back to `default_policy`, call `restore_default_policy(indices)` (or call
+`restore_default_policy()` with no argument to clear every override):
+
+```python
+interactive.restore_default_policy([10])
+r_rest = interactive.weights(obs)
+print(
+    f"After restore([10]): id=10  source={r_rest.optical_sources[10]}  "
+    f"sigma=({float(np.rad2deg(r_rest.optical_uncertainties[10, 0]) * 3600.0):.3f}\", "
+    f"{float(np.rad2deg(r_rest.optical_uncertainties[10, 1]) * 3600.0):.3f}\")"
+)
+```
+
+```text title="Output"
+After restore([10]): id=10  source=VFCC17  sigma=(0.500", 0.500")
+```
+
+Observation 10 returns to `VFCC17` with 0.500 arcsec uncertainties in both coordinates. The observatory W74 overrides from
+Section 2 remain active until cleared.
+
+## See Also
+
+- [Weighting and Debiasing Models](../concepts/weighting-and-debiasing-models.md): VFCC17 same-night deweighting and
+  timing uncertainty models.
+- [Optical Debiasing](inspect-optical-debias-corrections.md): pairing optical debiasing with weights.
+- [Differential Correction](run-differential-correction-from-an-initial-orbit.md): passing a `WeightPolicy` into
+  `OrbitEstimator`.
+- [Weights API](../api/weights.md): complete signatures of all weight policies and `WeightResult`.
