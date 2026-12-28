@@ -11,8 +11,9 @@ The public local file path implemented here accepts only ADES PSV files with a
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -245,13 +246,13 @@ def _convert_to_str_numpy_array(arr: np.ndarray) -> np.ndarray:
     return safe_arr.astype(str)
 
 
-def build_ades_site_keys(stations: np.ndarray, systems: np.ndarray, positions: np.ndarray) -> np.ndarray:
-    """Build self-contained observer keys from ADES station fields.
+def build_ades_site_keys(observatories: np.ndarray, systems: np.ndarray, positions: np.ndarray) -> np.ndarray:
+    """Build self-contained observer keys from ADES observatory fields.
 
     Parameters
     ----------
-    stations : numpy.ndarray
-        ADES ``stn`` field values.
+    observatories : numpy.ndarray
+        ADES ``stn`` field values (MPC observatory codes).
     systems : numpy.ndarray
         ADES ``sys`` field values.
     positions : numpy.ndarray
@@ -265,19 +266,19 @@ def build_ades_site_keys(stations: np.ndarray, systems: np.ndarray, positions: n
     numpy.ndarray
         Canonical observer keys for ``OpticalObservationData.rx_codes``.
     """
-    station_values = _convert_to_str_numpy_array(stations)
+    observatory_values = _convert_to_str_numpy_array(observatories)
     system_values = np.asarray(systems, dtype=object)
     position_values = np.asarray(positions, dtype=float)
     keys = []
-    for station, system, position in zip(station_values, system_values, position_values):
+    for observatory, system, position in zip(observatory_values, system_values, position_values):
         observer_type = ObserverType.from_ades_sys(system)
         if observer_type is ObserverType.GROUND_FIXED:
-            keys.append(format_site_key(station, Site.TYPE_COMMON_GROUND))
+            keys.append(format_site_key(observatory, Site.TYPE_COMMON_GROUND))
         elif observer_type is ObserverType.GROUND_ROVING:
-            keys.append(format_site_key(station, Site.TYPE_ROVING_GROUND, position))
+            keys.append(format_site_key(observatory, Site.TYPE_ROVING_GROUND, position))
         elif observer_type is ObserverType.SPACE_BASED:
             space_position = position / AU_KM if system in ("ICRFKM", "ICRF_KM") else position
-            keys.append(format_site_key(station, Site.TYPE_SATELLITE, space_position))
+            keys.append(format_site_key(observatory, Site.TYPE_SATELLITE, space_position))
         else:
             raise ValueError(f"Unsupported ADES observer type: {observer_type}.")
     return np.asarray(keys, dtype=str)
@@ -363,7 +364,6 @@ def records_to_observations(records: Sequence[Mapping[str, Any]]) -> Observation
     optical_mask = ades_df["Obstype"] == ObsType.OPTICAL.label
     optical_obs = ades_df[optical_mask]
     optical_obs_t = t[optical_mask.to_numpy()]
-    optical_obs_type_ids = np.full(len(optical_obs), ObsType.OPTICAL.id, dtype=int)
     optical_obs_mode_ids = np.array([ObsMode.from_ades_mode(mode).id for mode in optical_obs["mode"].tolist()], dtype=int)
     optical_obs_values = np.stack(
         [
@@ -399,7 +399,6 @@ def records_to_observations(records: Sequence[Mapping[str, Any]]) -> Observation
     optical_obs_data = OpticalObservationData(
         t=optical_obs_t,
         trk_ids=_convert_to_str_numpy_array(optical_obs["trkid"].to_numpy()),
-        obs_type_ids=optical_obs_type_ids,
         obs_mode_ids=optical_obs_mode_ids,
         values=optical_obs_values,
         uncertainties=optical_obs_uncertainties,
@@ -416,13 +415,12 @@ def records_to_observations(records: Sequence[Mapping[str, Any]]) -> Observation
         magnitudes=optical_obs["mag"].to_numpy(dtype=float),
         band_codes=_convert_to_str_numpy_array(optical_obs["band"].to_numpy()),
         sub_frames=_convert_to_str_numpy_array(optical_obs["subfrm"].to_numpy()),
-        input_indices=optical_obs.index.to_numpy(dtype=int),
+        indices=optical_obs.index.to_numpy(dtype=int),
     )
 
     radar_mask = ades_df["Obstype"] == ObsType.RADAR.label
     radar_obs = ades_df[radar_mask]
     radar_obs_t = t[radar_mask.to_numpy()]
-    radar_obs_type_ids = np.full(len(radar_obs), ObsType.RADAR.id, dtype=int)
     delay_value = radar_obs["delay"].to_numpy(dtype=float)
     doppler_value = radar_obs["doppler"].to_numpy(dtype=float)
     delay_mask = np.isfinite(delay_value)
@@ -458,14 +456,13 @@ def records_to_observations(records: Sequence[Mapping[str, Any]]) -> Observation
     radar_uncertainties[doppler_mask] = doppler_rms[doppler_mask]
     radar_obs_data = RadarObservationData(
         t=radar_obs_t,
-        obs_type_ids=radar_obs_type_ids,
         obs_mode_ids=radar_obs_mode_ids,
         values=radar_values,
         uncertainties=radar_uncertainties,
         rx_codes=_convert_to_str_numpy_array(radar_obs["rcv"].to_numpy()),
         tx_codes=_convert_to_str_numpy_array(radar_obs["trx"].to_numpy()),
         tx_freq=radar_obs["frq"].to_numpy(dtype=float),
-        input_indices=radar_obs.index.to_numpy(dtype=int),
+        indices=radar_obs.index.to_numpy(dtype=int),
     )
 
     return ObservationData(
@@ -625,14 +622,14 @@ def write_ades_psv_records(filepath: str, records: Sequence[Mapping[str, Any]]) 
 
     Notes
     -----
-    Radar delay values are stored internally in microseconds and are written to ADES PSV in seconds. Radar delay uncertainties are stored and written in microseconds. Radar transmitter frequencies are stored internally in ``Hz`` and are written to ADES PSV in ``MHz``.
+    Radar delay values are stored internally in microseconds and are written to
+    ADES PSV in seconds. Radar delay uncertainties are stored and written in
+    microseconds. Radar transmitter frequencies are stored internally in ``Hz``
+    and are written to ADES PSV in ``MHz``.
     """
     path = _require_psv_suffix(filepath)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(records_to_ades_psv_text(records), encoding="utf-8", newline="")
-
-
-_write_ades_psv_records = write_ades_psv_records
 
 
 def _split_psv_fields(line: str) -> list[str]:

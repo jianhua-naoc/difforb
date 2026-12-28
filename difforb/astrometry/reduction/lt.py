@@ -514,9 +514,13 @@ def down_leg_light_time_single(t_rec: Time, rx: Site, target: SmallBody,
     # -------------------------------------------------------------------------
     _, final_lt, _, down_pos, down_vel, down_dist, target_pos_trm, target_vel_trm = jax.lax.while_loop(cond_func, body_func,
                                                                                                        init_carry)
-    t_trm = Time.from_tdb_jd(t_rec_tdb_jd1, t_rec_tdb_jd2 - final_lt, eop=t_rec.eop,
-                             gregorian_start=t_rec.gregorian_start)
-    t_trm_tdb = t_trm.tdb()
+    t_trm_tdb_jd2 = t_rec_tdb_jd2 - final_lt
+    if hasattr(rx, "_tdb_to_tdb_view"):
+        t_trm_tdb = rx._tdb_to_tdb_view(t_rec_tdb_jd1, t_trm_tdb_jd2, t_rec)
+    else:
+        t_trm = Time.from_tdb_jd(t_rec_tdb_jd1, t_trm_tdb_jd2, eop=t_rec.eop,
+                                 gregorian_start=t_rec.gregorian_start)
+        t_trm_tdb = t_trm.tdb()
     target_state_trm = State(tdb=t_trm_tdb, pos=target_pos_trm, vel=target_vel_trm, frame=BCRS)
     rx_state_rec = State.from_array(t_rec_tdb, jnp.concatenate([rx_pos_rec, rx_vel_rec]), BCRS)
     return LightPath(pos=down_pos, vel=down_vel, lt=final_lt, dist=down_dist,

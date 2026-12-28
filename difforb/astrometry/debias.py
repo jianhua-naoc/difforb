@@ -83,18 +83,20 @@ class AstrometricDebiasMap:
         bias_ra = np.zeros_like(ra)
         bias_dec = np.zeros_like(dec)
         dRA, dDEC, dPMRA, dPMDEC = self.bias_data[pixel_ids, catalog_ids].T
-        bias_ra[mask] = (dRA + (masked_t_jd - J2000) / 365.25 * dPMRA / 1000.) / np.cos(masked_dec)
+        bias_ra[mask] = (
+            dRA + (masked_t_jd - J2000) / 365.25 * dPMRA / 1000.0
+        ) / np.maximum(np.cos(masked_dec), 1e-6)
         bias_ra = np.deg2rad(bias_ra * ARCSEC_TO_DEG)
         bias_dec[mask] = dDEC + (masked_t_jd - J2000) / 365.25 * dPMDEC / 1000.
         bias_dec = np.deg2rad(bias_dec * ARCSEC_TO_DEG)
         return bias_ra, bias_dec
 
-    def get_bias(self, obs: ObservationData) -> Float[np.ndarray, "N 2"]:
+    def get_bias(self, observations: ObservationData) -> Float[np.ndarray, "N 2"]:
         """Return optical bias arrays for one observation set.
 
         Parameters
         ----------
-        obs : ObservationData
+        observations : ObservationData
             Observation data for one target.
 
         Returns
@@ -104,10 +106,10 @@ class AstrometricDebiasMap:
             declination.
         """
         ra_bias, dec_bias = self._get_bias_from_arrays(
-            np.asarray(obs.optical.t.tt.jd),
-            obs.optical.values[:, 0],
-            obs.optical.values[:, 1],
-            obs.optical.catalog_codes,
+            np.asarray(observations.optical.t.tt.jd),
+            observations.optical.values[:, 0],
+            observations.optical.values[:, 1],
+            observations.optical.catalog_codes,
         )
         return np.stack([ra_bias, dec_bias], axis=-1)
 
@@ -203,12 +205,12 @@ class DebiasPolicy(ABC):
         pass
 
     @abstractmethod
-    def bias(self, obs: ObservationData) -> DebiasResult:
+    def bias(self, observations: ObservationData) -> DebiasResult:
         """Return optical bias arrays.
 
         Parameters
         ----------
-        obs : ObservationData
+        observations : ObservationData
             Observation data for one target.
 
         Returns
@@ -261,12 +263,12 @@ class CompositeDebiasPolicy(DebiasPolicy):
         """Return the composite policy name."""
         return " + ".join(policy.name for policy in self.policies) if self.policies else "Empty"
 
-    def bias(self, obs: ObservationData) -> DebiasResult:
+    def bias(self, observations: ObservationData) -> DebiasResult:
         """Return summed optical bias arrays from all component policies.
 
         Parameters
         ----------
-        obs : ObservationData
+        observations : ObservationData
             Observation data for one target.
 
         Returns
@@ -274,10 +276,10 @@ class CompositeDebiasPolicy(DebiasPolicy):
         DebiasResult
             Summed bias arrays in radians.
         """
-        total = np.zeros((obs.num_optical, 2), dtype=float)
+        total = np.zeros((observations.num_optical, 2), dtype=float)
         total_time_bias: np.ndarray | None = None
         for policy in self.policies:
-            res = policy.bias(obs)
+            res = policy.bias(observations)
             total = total + np.asarray(res.optical_bias, dtype=float)
             if res.optical_time_bias is not None:
                 tb = np.asarray(res.optical_time_bias, dtype=float)
@@ -525,15 +527,15 @@ class ObservatoryDebiasTable:
             offsets=payload.get("offsets"),
         )
 
-    def get_time_bias(self, obs: ObservationData) -> Float[np.ndarray, "N"]:
+    def get_time_bias(self, observations: ObservationData) -> Float[np.ndarray, "N"]:
         """Return per-observation systematic timestamp bias in SI seconds."""
-        n = obs.num_optical
+        n = observations.num_optical
         out = np.zeros(n, dtype=float)
         if n == 0 or not self._time_bias_obs:
             return out
 
-        opt = obs.optical
-        obs_codes = parse_site_keys(opt.rx_codes).codes
+        opt = observations.optical
+        obs_codes = opt.parsed_site_keys.codes
         candidate_indices = [i for i, code in enumerate(obs_codes) if code in self._time_bias_obs]
         if not candidate_indices:
             return out
@@ -580,24 +582,24 @@ class ObservatoryDebiasTable:
 
     def get_bias(
             self,
-            obs: ObservationData,
+            observations: ObservationData,
             *,
             enable_vsh: bool = True,
             enable_dcr: bool = True,
             enable_offsets: bool = True,
     ) -> Float[np.ndarray, "N 2"]:
         """Return optical bias arrays in coordinate-space radians ``(dRA, dDEC)``."""
-        n = obs.num_optical
+        n = observations.num_optical
         if n == 0:
             return np.zeros((0, 2), dtype=float)
 
-        opt = obs.optical
+        opt = observations.optical
         ra = np.asarray(opt.values[:, 0], dtype=float)
         dec = np.asarray(opt.values[:, 1], dtype=float)
         ut_jd = np.asarray(opt.t.ut.jd, dtype=float)
         year = (ut_jd - J2000) / 365.25 + 2000.0
 
-        obs_codes = parse_site_keys(opt.rx_codes).codes
+        obs_codes = opt.parsed_site_keys.codes
         cat_codes = as_str_array(opt.catalog_codes)
         band_codes = as_str_array(opt.band_codes)
 
@@ -676,19 +678,23 @@ class ObservatoryDebiasTable:
 
 
 class NoDebiasPolicy(DebiasPolicy):
-    """Policy that returns zero optical bias."""
+    """Policy that returns zero optical debiasing corrections.
+
+    Use this policy to disable optical debiasing explicitly in orbit
+    determination or residual inspection.
+    """
 
     @property
     def name(self) -> str:
         """Return the policy name."""
         return "No Policy"
 
-    def bias(self, obs: ObservationData) -> DebiasResult:
+    def bias(self, observations: ObservationData) -> DebiasResult:
         """Return zero bias arrays for each optical observation.
 
         Parameters
         ----------
-        obs : ObservationData
+        observations : ObservationData
             Observation data for one target.
 
         Returns
@@ -696,11 +702,15 @@ class NoDebiasPolicy(DebiasPolicy):
         DebiasResult
             Zero bias arrays in radians.
         """
-        return DebiasResult(np.zeros((obs.num_optical, 2)))
+        return DebiasResult(np.zeros((observations.num_optical, 2)))
 
 
 class EgglDebiasPolicy(DebiasPolicy):
-    """Policy for the Eggl et al. 2018 astrometric debias map."""
+    """Catalog-level optical debiasing policy based on Eggl et al. (2020).
+
+    Loads the archived ``debias2018`` HEALPix catalog-bias map and returns
+    per-observation right-ascension and declination corrections in radians.
+    """
 
     def __init__(self):
         """Initialize the policy with the default debias map."""
@@ -711,12 +721,12 @@ class EgglDebiasPolicy(DebiasPolicy):
         """Return the policy name."""
         return "Eggl"
 
-    def bias(self, obs: ObservationData) -> DebiasResult:
-        """Return Eggl et al. 2018 bias arrays for optical observations.
+    def bias(self, observations: ObservationData) -> DebiasResult:
+        """Return Eggl et al. (2020) bias arrays for optical observations.
 
         Parameters
         ----------
-        obs : ObservationData
+        observations : ObservationData
             Observation data for one target.
 
         Returns
@@ -724,11 +734,33 @@ class EgglDebiasPolicy(DebiasPolicy):
         DebiasResult
             Bias arrays in radians.
         """
-        return DebiasResult(self.debias_map.get_bias(obs))
+        return DebiasResult(self.debias_map.get_bias(observations))
 
 
 class ObservatoryDebiasPolicy(DebiasPolicy):
-    """Policy for four-component observatory-level astrometric debiasing."""
+    """Observatory-level optical debiasing policy.
+
+    Applies up to four calibrated systematic-error components per observation:
+    first-order vector spherical harmonic (VSH) terms with linear time
+    variation, atmospheric differential chromatic refraction (DCR), timing
+    offsets, and piecewise-constant offsets. Can be combined additively with
+    ``EgglDebiasPolicy()`` via ``EgglDebiasPolicy() + ObservatoryDebiasPolicy()``.
+
+    Parameters
+    ----------
+    filepath : str or os.PathLike, optional
+        Path to a custom observatory-level debiasing JSON table. If ``None``,
+        uses the bundled calibrated debiasing table.
+    enable_vsh : bool, default=True
+        Include first-order VSH terms with linear time variation.
+    enable_dcr : bool, default=True
+        Include atmospheric differential chromatic refraction terms.
+    enable_time_bias : bool, default=True
+        Include observatory timing offsets (applied along the apparent motion
+        vector during reduction).
+    enable_offsets : bool, default=True
+        Include piecewise-constant epoch-segment offsets.
+    """
 
     def __init__(
             self,
@@ -770,16 +802,16 @@ class ObservatoryDebiasPolicy(DebiasPolicy):
         """Return the policy name."""
         return "Observatory"
 
-    def bias(self, obs: ObservationData) -> DebiasResult:
+    def bias(self, observations: ObservationData) -> DebiasResult:
         """Return observatory-level bias arrays for optical observations."""
         optical_bias = self.table.get_bias(
-            obs,
+            observations,
             enable_vsh=self.enable_vsh,
             enable_dcr=self.enable_dcr,
             enable_offsets=self.enable_offsets,
         )
         optical_time_bias = (
-            self.table.get_time_bias(obs)
+            self.table.get_time_bias(observations)
             if (self.enable_time_bias and self.table.time_bias)
             else None
         )

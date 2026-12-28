@@ -10,26 +10,32 @@ def arcsec(result):
     return np.rad2deg(result.optical_uncertainties) * 3600
 
 
-def test_density_counts_each_station_and_tracklet_without_grouping_missing_ids():
+def test_density_counts_each_station_and_local_night_independently_of_tracklet_ids():
     rows = [optical_record(f"2025-01-01T01:{i:02d}:00", trkid="shared") for i in range(8)]
     rows += [optical_record(f"2025-01-01T02:{i:02d}:00", station="F51", trkid="shared") for i in range(3)]
     rows += [optical_record(f"2025-01-01T03:{i:02d}:00", trkid="other") for i in range(4)]
     rows += [optical_record(f"2025-01-01T04:{i:02d}:00") for i in range(8)]
     result = CometWeightPolicy().weights(records_to_observations(rows))
-    expected = np.repeat(np.array([np.sqrt(2)] * 8 + [1.] * 15)[:, None], 2, axis=1)
+    expected = np.repeat(np.array([np.sqrt(5.0)] * 8 + [1.] * 3 + [np.sqrt(5.0)] * 12)[:, None], 2, axis=1)
     np.testing.assert_allclose(arcsec(result), expected, rtol=0, atol=1e-12)
-    np.testing.assert_allclose(result.optical_weights[:8].sum(axis=0), np.full(2, 4 / np.deg2rad(1 / 3600)**2))
+    mask_568 = np.array([True] * 8 + [False] * 3 + [True] * 12)
+    np.testing.assert_allclose(result.optical_weights[mask_568].sum(axis=0), np.full(2, 4 / np.deg2rad(1 / 3600)**2))
     assert set(result.optical_sources) == {"COMET_1ARCSEC"}
     np.testing.assert_array_equal(result.optical_correlations, 0)
     np.testing.assert_array_equal(result.optical_time_uncertainties, 0)
 
 
-def test_density_uses_station_code_without_roving_position_payload():
-    obs = records_to_observations([
+def test_density_distinguishes_roving_positions_and_groups_same_site():
+    diff_pos = records_to_observations([
         optical_record(f"2025-01-01T01:{i:02d}:00", station="270", system="WGS84",
                        position=(-70. + i, 35., 100.), trkid="shared") for i in range(5)
     ])
-    np.testing.assert_allclose(arcsec(CometWeightPolicy().weights(obs)), np.sqrt(5 / 4), rtol=0, atol=1e-12)
+    same_pos = records_to_observations([
+        optical_record(f"2025-01-01T01:{i:02d}:00", station="270", system="WGS84",
+                       position=(-70., 35., 100.)) for i in range(5)
+    ])
+    np.testing.assert_allclose(arcsec(CometWeightPolicy().weights(diff_pos)), 1.0, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(arcsec(CometWeightPolicy().weights(same_pos)), np.sqrt(5 / 4), rtol=0, atol=1e-12)
 
 
 @pytest.mark.parametrize(("date", "next_date"), [("2025-01-01", "2025-01-02"), ("1900-01-01", "1900-01-02")])

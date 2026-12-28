@@ -19,7 +19,6 @@ def _make_optical_obs(utc_jd, ra, dec, rx_codes, catalogs, bands, note_codes=Non
     opt = OpticalObservationData(
         t=t,
         trk_ids=np.array([f"t{i}" for i in range(n)]),
-        obs_type_ids=np.zeros(n, dtype=int),
         obs_mode_ids=np.zeros(n, dtype=int),
         values=np.stack([ra, dec], axis=-1),
         uncertainties=np.full((n, 2), 1e-6),
@@ -32,18 +31,17 @@ def _make_optical_obs(utc_jd, ra, dec, rx_codes, catalogs, bands, note_codes=Non
         magnitudes=np.full(n, 18.0),
         band_codes=np.asarray(bands),
         sub_frames=np.array([""] * n),
-        input_indices=np.arange(n, dtype=int),
+        indices=np.arange(n, dtype=int),
     )
     rad = RadarObservationData(
         t=Time.from_utc_jd(np.empty(0), np.empty(0)),
-        obs_type_ids=np.empty(0, dtype=int),
         obs_mode_ids=np.empty(0, dtype=int),
         values=np.empty(0),
         uncertainties=np.empty(0),
         rx_codes=np.empty(0, dtype=str),
         tx_codes=np.empty(0, dtype=str),
         tx_freq=np.empty(0),
-        input_indices=np.empty(0, dtype=int),
+        indices=np.empty(0, dtype=int),
     )
     return ObservationData("test", opt, rad)
 

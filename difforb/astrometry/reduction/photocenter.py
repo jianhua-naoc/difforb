@@ -39,9 +39,10 @@ def _apply_s0(
         ``BCRS``.
     s0 : Float[ArrayLike, ""]
         Center-of-light to center-of-mass offset at ``1 au``, in ``km``. A
-        positive value shifts the optical point away from the Sun along the
-        Sun-comet direction. At heliocentric distance ``r_h`` in ``au``, the
-        applied distance is ``s0 / r_h**2``.
+        positive value shifts the optical point toward the Sun (sunward) along
+        the comet-Sun direction, matching the JPL SBDB ``S0`` sign convention.
+        At heliocentric distance ``r_h`` in ``au``, the applied offset vector is
+        ``-(s0 / r_h**2) * r_hat`` where ``r_hat`` points away from the Sun.
     mask : Bool[ArrayLike, "..."] or None, optional
         Per-observation mask selecting which path rows receive the correction.
         If omitted, every row is corrected.
@@ -62,7 +63,7 @@ def _apply_s0(
     sun_pos = sun._bcrs_pos_jd(light_path.start.tdb.jd1, light_path.start.tdb.jd2)
     sun_to_com = light_path.start.pos - sun_pos
     rh = jnp.linalg.norm(sun_to_com, axis=-1)
-    offset = (jnp.asarray(s0, dtype=light_path.start.pos.dtype) / AU_KM) * sun_to_com / rh[..., None] ** 3
+    offset = -(jnp.asarray(s0, dtype=light_path.start.pos.dtype) / AU_KM) * sun_to_com / rh[..., None] ** 3
     if mask is not None:
         offset = jnp.where(jnp.asarray(mask, dtype=bool)[..., None], offset, 0.0)
 
@@ -92,7 +93,8 @@ class PhotocenterCorrection(eqx.Module):
     ----------
     s0 : Float[ArrayLike, ""], default=0
         Center-of-light offset at ``1 au``, in ``km``. A positive value moves
-        the optical point away from the Sun along the Sun-comet direction.
+        the optical point toward the Sun (sunward) along the comet-Sun
+        direction, matching the JPL SBDB ``S0`` convention.
     estimate : bool, default=False
         If ``True``, include ``s0`` as one least-squares measurement-model
         parameter.
@@ -119,17 +121,17 @@ class PhotocenterCorrection(eqx.Module):
         self.estimate = bool(estimate)
 
     @property
-    def n_estimated_params(self) -> int:
+    def num_estimated_params(self) -> int:
         """Return the number of estimated photocenter parameters."""
         return 1 if self.estimate else 0
 
-    def get_estimated_params(self) -> Float[Array, "N_estimated"]:
+    def get_all_estimated_params(self) -> Float[Array, "N_estimated"]:
         """Return estimated photocenter parameters in ``km``."""
         if self.estimate:
             return jnp.atleast_1d(self.s0)
         return jnp.array([], dtype=self.s0.dtype)
 
-    def get_estimated_param_names(self) -> list[str]:
+    def get_all_estimated_param_names(self) -> list[str]:
         """Return estimated photocenter parameter names."""
         return ["S0"] if self.estimate else []
 

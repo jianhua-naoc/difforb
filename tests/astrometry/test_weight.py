@@ -124,8 +124,8 @@ def test_vfcc17_program_rules_use_ades_two_character_codes():
     np.testing.assert_allclose(ra_sigmas_arcsec, np.asarray([1.0, 1.0, 0.5]), rtol=0.0, atol=1.0e-12)
 
 
-def test_vfcc17_over_observation_uses_tracklet_ids_not_roving_station_code():
-    observations = records_to_observations(
+def test_vfcc17_over_observation_distinguishes_roving_positions_and_groups_same_site():
+    different_positions = records_to_observations(
         [
             optical_record(
                 f"2025-01-01T00:{index:02d}:00",
@@ -136,69 +136,33 @@ def test_vfcc17_over_observation_uses_tracklet_ids_not_roving_station_code():
             for index in range(5)
         ]
     )
-
-    weights = VFCC17WeightPolicy().weights(observations)
-    ra_sigmas_arcsec = np.rad2deg(weights.optical_uncertainties[:, 0]) * 3600.0
-
-    np.testing.assert_allclose(
-        ra_sigmas_arcsec,
-        np.full(5, 2.0),
-        rtol=0.0,
-        atol=1.0e-12,
-    )
-
-
-def test_vfcc17_over_observation_scales_nonempty_tracklet():
-    observations = records_to_observations(
+    same_position = records_to_observations(
         [
             optical_record(
                 f"2025-01-01T00:{index:02d}:00",
-                station="T08",
-                trkid="tracklet-a",
+                station="270",
+                system="WGS84",
+                position=(-70.0, 35.0, 100.0),
             )
             for index in range(5)
         ]
     )
 
-    weights = VFCC17WeightPolicy().weights(observations)
-    ra_sigmas_arcsec = np.rad2deg(weights.optical_uncertainties[:, 0]) * 3600.0
-
     np.testing.assert_allclose(
-        ra_sigmas_arcsec,
-        np.full(5, 0.8 * np.sqrt(5.0 / 4.0)),
+        np.rad2deg(VFCC17WeightPolicy().weights(different_positions).optical_uncertainties[:, 0]) * 3600.0,
+        np.full(5, 2.0),
+        rtol=0.0,
+        atol=1.0e-12,
+    )
+    np.testing.assert_allclose(
+        np.rad2deg(VFCC17WeightPolicy().weights(same_position).optical_uncertainties) * 3600.0,
+        np.full((5, 2), 2.0 * np.sqrt(5.0 / 4.0)),
         rtol=0.0,
         atol=1.0e-12,
     )
 
 
-@pytest.mark.parametrize("station_counts", [(4, 3), (5, 3), (5, 6)])
-def test_vfcc17_over_observation_counts_shared_tracklet_per_station(station_counts):
-    stations = [("T08", 0.8), ("F51", 0.2)]
-    records = []
-    expected_sigmas = []
-    for minute in range(max(station_counts)):
-        for (station, sigma), count in zip(stations, station_counts):
-            if minute < count:
-                records.append(optical_record(
-                    f"2025-01-01T00:{minute:02d}:00",
-                    station=station,
-                    trkid="shared-tracklet",
-                ))
-                expected_sigmas.append(sigma * np.sqrt(max(count, 4) / 4.0))
-    observations = records_to_observations(records)
-
-    weights = VFCC17WeightPolicy().weights(observations)
-    sigmas_arcsec = np.rad2deg(weights.optical_uncertainties) * 3600.0
-
-    np.testing.assert_allclose(
-        sigmas_arcsec,
-        np.repeat(np.asarray(expected_sigmas)[:, None], 2, axis=1),
-        rtol=0.0,
-        atol=1.0e-12,
-    )
-
-
-def test_vfcc17_over_observation_keeps_distinct_tracklets_at_one_station():
+def test_vfcc17_over_observation_groups_same_night_across_tracklets_and_utc_midnight():
     observations = records_to_observations([
         optical_record(
             f"2025-01-01T00:{minute:02d}:00",
@@ -212,27 +176,20 @@ def test_vfcc17_over_observation_keeps_distinct_tracklets_at_one_station():
     weights = VFCC17WeightPolicy().weights(observations)
     sigmas_arcsec = np.rad2deg(weights.optical_uncertainties) * 3600.0
 
-    np.testing.assert_allclose(sigmas_arcsec, np.full((8, 2), 0.8), rtol=0.0, atol=1.0e-12)
+    np.testing.assert_allclose(sigmas_arcsec, np.full((8, 2), 0.8 * np.sqrt(2.0)), rtol=0.0, atol=1.0e-12)
 
-
-def test_vfcc17_over_observation_uses_station_code_without_position_payload():
-    observations = records_to_observations([
-        optical_record(
-            f"2025-01-01T00:{index:02d}:00",
-            station="270",
-            system="WGS84",
-            position=(-70.0 + index, 35.0 + index * 0.1, 100.0 + index),
-            trkid="roving-tracklet",
-        )
-        for index in range(5)
-    ])
-
-    weights = VFCC17WeightPolicy().weights(observations)
-    sigmas_arcsec = np.rad2deg(weights.optical_uncertainties) * 3600.0
-
+    # Space-based observatory (C57): split into 24-hour UTC calendar days, not chained across days.
+    c57_rows = [
+        optical_record(f"2025-01-01T{hour:02d}:00:00", station="C57", system="ICRFAU", position=(1., 0., 0.), trkid=f"t{hour}")
+        for hour in (20, 21, 22, 23)
+    ] + [
+        optical_record(f"2025-01-02T{hour:02d}:00:00", station="C57", system="ICRFAU", position=(1., 0., 0.), trkid=f"t{hour}")
+        for hour in (0, 1, 2, 3, 4)
+    ]
+    c57_sigmas = np.rad2deg(VFCC17WeightPolicy().weights(records_to_observations(c57_rows)).optical_uncertainties[:, 0]) * 3600.0
     np.testing.assert_allclose(
-        sigmas_arcsec,
-        np.full((5, 2), 2.0 * np.sqrt(5.0 / 4.0)),
+        c57_sigmas,
+        np.asarray([1.5] * 4 + [1.5 * np.sqrt(5.0 / 4.0)] * 5),
         rtol=0.0,
         atol=1.0e-12,
     )
