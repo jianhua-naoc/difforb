@@ -7,12 +7,11 @@ import numpy as np
 
 from difforb.astrometry.data import (
     ObsMode,
-    ObsType,
     ObservationData,
     OpticalObservationData,
     RadarObservationData,
 )
-from difforb.astrometry.debias import DebiasResult, NoDebiasPolicy
+from difforb.astrometry.debias import NoDebiasPolicy
 from difforb.astrometry.reduction.lt import LightTimeContext
 from difforb.astrometry.reduction.optical import compute_astrometric_vector, correct_light_bending
 from difforb.astrometry.reduction.radar import compute_radar_obs
@@ -29,9 +28,9 @@ from difforb.dynamics.dynamic_system import DynamicSystem
 from difforb.dynamics.force_model import EmpiricalYarkovskyEffect, ForceModel
 from difforb.ephemeris import EphemerisGenerator
 from difforb.integrator import GaussRadauIntegrator
-from difforb.od.dc.prediction import AstrometryMeasurementModel
-from difforb.od.dc.solver import DCSolver
-from difforb.od.outlier.policy import InteractiveOutlierPolicy
+from difforb.od import LevenbergMarquardt, OrbitEstimator
+from difforb.od.params import ParameterSpec
+from difforb.od.predict import ObservationPredictor
 from difforb.utils import car2sph
 
 EPOCH_TDB_JD = 2459000.5
@@ -92,7 +91,6 @@ def _build_mixed_observations(sun, earth, true_state, force_model, integrator):
         optical=OpticalObservationData(
             t=opt_t,
             trk_ids=np.asarray([f"T{i}" for i in range(len(OPTICAL_CODES))], dtype=object),
-            obs_type_ids=np.full(len(OPTICAL_CODES), ObsType.OPTICAL.id, dtype=int),
             obs_mode_ids=np.full(len(OPTICAL_CODES), ObsMode.CCD.id, dtype=int),
             values=opt_values,
             uncertainties=np.full((len(OPTICAL_CODES), 2), np.deg2rad(0.1 / 3600.0), dtype=float),
@@ -105,18 +103,17 @@ def _build_mixed_observations(sun, earth, true_state, force_model, integrator):
             magnitudes=np.full(len(OPTICAL_CODES), np.nan, dtype=float),
             band_codes=np.asarray([""] * len(OPTICAL_CODES), dtype=object),
             sub_frames=np.asarray(["ICRF"] * len(OPTICAL_CODES), dtype=object),
-            input_indices=np.arange(len(OPTICAL_CODES), dtype=int),
+            indices=np.arange(len(OPTICAL_CODES), dtype=int),
         ),
         radar=RadarObservationData(
             t=rad_t,
-            obs_type_ids=np.asarray([ObsType.RADAR.id, ObsType.RADAR.id], dtype=int),
             obs_mode_ids=np.asarray([ObsMode.DELAY_CENTER.id, ObsMode.DOPPLER_CENTER.id], dtype=int),
             values=rad_values,
             uncertainties=np.asarray([1.0, 0.1], dtype=float),
             rx_codes=RADAR_CODES,
             tx_codes=RADAR_CODES,
             tx_freq=RADAR_FREQ,
-            input_indices=np.asarray([4, 5], dtype=int),
+            indices=np.asarray([4, 5], dtype=int),
         ),
     )
     return data, target
@@ -130,7 +127,6 @@ def test_d64_smallbody_state_and_ephemeris_generator(default_ephemeris):
 
     body = SmallBody.create(true_state).propagate(t_start, t_end, force_model, integrator)
 
-    # Low-level trajectory and Double64-time queries preserve full Double64 precision.
     pos_d64, vel_d64 = body.trajectory(t_end.jd1, t_end.jd2)
     assert isinstance(pos_d64, Double64)
     assert isinstance(vel_d64, Double64)
@@ -138,7 +134,6 @@ def test_d64_smallbody_state_and_ephemeris_generator(default_ephemeris):
     assert isinstance(pos_d64_pv, Double64)
     assert isinstance(vel_d64_pv, Double64)
 
-    # High-level State and EphemerisGenerator receive float64 rounded once from Double64.
     state_bcrs = body.state(t_end, frame=BCRS)
     state_helio = body.state(t_end, frame=HELIO_ICRS, sun=sun)
     state_gcrs = body.state(t_end, frame=GCRS, earth=earth)
@@ -171,30 +166,33 @@ def test_d64_smallbody_state_and_ephemeris_generator(default_ephemeris):
     assert jnp.all(jnp.isfinite(rt.radar_doppler))
 
 
-def test_d64_measurement_model_mixed_optical_radar_jacobian(default_ephemeris):
+def test_d64_predictor_mixed_optical_radar_jacobian(default_ephemeris):
     sun, earth, force_model, true_state = _build_solar_system(default_ephemeris, include_yarkovsky=True)
     int_d64 = GaussRadauIntegrator(order=19, tol=1.0e-16, max_steps=1024, precision="d64", initial_step=0.2)
     int_f64 = GaussRadauIntegrator(order=15, tol=1.0e-12, max_steps=1024, precision="f64", initial_step=0.2)
 
     data, _ = _build_mixed_observations(sun, earth, true_state, force_model, int_d64)
-    model = AstrometryMeasurementModel.build(
-        data, true_state.tdb, sun, earth, DebiasResult(np.zeros((len(OPTICAL_CODES), 2))),
-    )
-    params = jnp.concatenate([true_state.array.squeeze(), force_model.get_all_estimated_params()])
+    spec = ParameterSpec(BCRS, true_state.tdb, force_model, None, sun=sun, earth=earth)
+    params = spec.pack(true_state)
 
-    jac_d64, res_d64, rates_d64 = model.compute_jacobian_with_residuals_and_optical_rates(params, force_model, int_d64)
-    jac_f64, _, _ = model.compute_jacobian_with_residuals_and_optical_rates(params, force_model, int_f64)
+    pred_d64 = ObservationPredictor.build(
+        data, debias_policy=NoDebiasPolicy(), integrator=int_d64, sun=sun, earth=earth,
+    )
+    pred_f64 = ObservationPredictor.build(
+        data, debias_policy=NoDebiasPolicy(), integrator=int_f64, sun=sun, earth=earth,
+    )
+    jac_d64, res_d64, rates_d64 = pred_d64.jacobian_and_residuals(params, spec)
+    jac_f64, _, _ = pred_f64.jacobian_and_residuals(params, spec)
 
     assert float(jnp.max(jnp.abs(res_d64))) == 0.0
-    assert jac_d64.shape == (10, 7)
+    assert jac_d64.shape == (6, 2, 7)
     assert rates_d64.shape == (4, 2)
     assert jnp.all(jnp.isfinite(jac_d64))
-    # All optical, radar delay, radar Doppler (2nd-order AD), and A2 columns agree tightly.
     rel_diff = np.abs(np.asarray(jac_d64 - jac_f64)) / np.maximum(np.abs(np.asarray(jac_f64)), 1.0e-12)
     assert float(np.max(rel_diff)) < 1.0e-11
 
 
-def test_d64_dcsolver_mixed_optical_radar_and_solver_jit(default_ephemeris):
+def test_d64_orbit_estimator_mixed_optical_radar_and_solver_jit(default_ephemeris):
     sun, earth, force_model, true_state = _build_solar_system(default_ephemeris)
     int_d64 = GaussRadauIntegrator(order=19, tol=1.0e-16, max_steps=1024, precision="d64", initial_step=0.2)
     data, _ = _build_mixed_observations(sun, earth, true_state, force_model, int_d64)
@@ -206,50 +204,23 @@ def test_d64_dcsolver_mixed_optical_radar_and_solver_jit(default_ephemeris):
         BCRS,
     )
 
-    result_host = DCSolver(max_iters=15, solver_jit=False, sun=sun, earth=earth).solve(
-        data,
-        init_state,
-        force_model,
-        int_d64,
-        ADESWeightPolicy(),
-        NoDebiasPolicy(),
-        InteractiveOutlierPolicy(auto_rejecter=None, enable_auto_rejecter=False, max_iters=1),
+    est = OrbitEstimator(
+        force_model=force_model,
+        integrator=int_d64,
+        weight_policy=ADESWeightPolicy(),
+        debias_policy=NoDebiasPolicy(),
+        outlier_policy=None,
+        sun=sun,
+        earth=earth,
     )
-    assert float(jnp.max(jnp.abs(result_host.estimate.orbit.pos - true_state.pos))) < 1.0e-12
-    assert float(jnp.max(jnp.abs(result_host.estimate.orbit.vel - true_state.vel))) < 1.0e-13
-    assert float(result_host.normalized_residual_rms) < 1.0e-6
+    fit_host = est.fit(data, init_state, method=LevenbergMarquardt(max_iters=15, solver_jit=False))
+    assert float(jnp.max(jnp.abs(fit_host.orbit.pos - true_state.pos))) < 1.0e-12
+    assert float(jnp.max(jnp.abs(fit_host.orbit.vel - true_state.vel))) < 1.0e-13
+    assert fit_host.normalized_rms < 1.0e-6
 
-    # Verify compiled solver_jit=True path on optical-only data.
-    empty_radar = RadarObservationData(
-        t=Time.from_tdb_jd(jnp.asarray([], dtype=float), jnp.asarray([], dtype=float)),
-        obs_type_ids=np.asarray([], dtype=int),
-        obs_mode_ids=np.asarray([], dtype=int),
-        values=np.empty((0,), dtype=float),
-        uncertainties=np.empty((0,), dtype=float),
-        rx_codes=np.asarray([], dtype=object),
-        tx_codes=np.asarray([], dtype=object),
-        tx_freq=np.empty((0,), dtype=float),
-        input_indices=np.asarray([], dtype=int),
-    )
-    opt_only_data = ObservationData(name="synthetic-d64-opt", optical=data.optical, radar=empty_radar)
-    result_host_opt = DCSolver(max_iters=15, solver_jit=False, sun=sun, earth=earth).solve(
-        opt_only_data,
-        init_state,
-        force_model,
-        int_d64,
-        ADESWeightPolicy(),
-        NoDebiasPolicy(),
-        InteractiveOutlierPolicy(auto_rejecter=None, enable_auto_rejecter=False, max_iters=1),
-    )
-    result_jit = DCSolver(max_iters=15, solver_jit=True, sun=sun, earth=earth).solve(
-        opt_only_data,
-        init_state,
-        force_model,
-        int_d64,
-        ADESWeightPolicy(),
-        NoDebiasPolicy(),
-        InteractiveOutlierPolicy(auto_rejecter=None, enable_auto_rejecter=False, max_iters=1),
-    )
-    assert float(jnp.max(jnp.abs(result_jit.estimate.orbit.pos - result_host_opt.estimate.orbit.pos))) < 1.0e-14
-    assert float(jnp.max(jnp.abs(result_jit.estimate.orbit.vel - result_host_opt.estimate.orbit.vel))) < 1.0e-15
-    assert float(result_jit.normalized_residual_rms) < 1.0e-3
+    opt_only_data = data.select(kind="optical")
+    fit_host_opt = est.fit(opt_only_data, init_state, method=LevenbergMarquardt(max_iters=15, solver_jit=False))
+    fit_jit_opt = est.fit(opt_only_data, init_state, method=LevenbergMarquardt(max_iters=15, solver_jit=True))
+    assert float(jnp.max(jnp.abs(fit_jit_opt.orbit.pos - fit_host_opt.orbit.pos))) < 1.0e-14
+    assert float(jnp.max(jnp.abs(fit_jit_opt.orbit.vel - fit_host_opt.orbit.vel))) < 1.0e-15
+    assert fit_jit_opt.normalized_rms < 1.0e-3

@@ -66,15 +66,15 @@ def test_triplet_batch():
         tdb_jd=jnp.asarray([2460000.1, 2460001.2, 2460002.3, 2460003.4, 2460004.5]),
         site_pos=jnp.arange(15, dtype=jnp.float64).reshape(5, 3),
         los_unit=(jnp.arange(15, dtype=jnp.float64).reshape(5, 3) + 100.0),
-        input_indices=jnp.asarray([10, 12, 14, 16, 18], dtype=jnp.int32),
+        indices=jnp.asarray([10, 12, 14, 16, 18], dtype=jnp.int32),
     )
     triplet_indices = jnp.asarray([[0, 2, 4], [1, 2, 3]], dtype=jnp.int32)
 
     batch = build_triplet_batch(optical_inputs, triplet_indices)
 
-    assert_array_equal(batch.indices, triplet_indices)
+    assert_array_equal(batch.positions, triplet_indices)
     assert_array_equal(batch.site_pos, jnp.take(optical_inputs.site_pos, triplet_indices, axis=0))
     assert_array_equal(batch.los_unit, jnp.take(optical_inputs.los_unit, triplet_indices, axis=0))
     assert_array_equal(batch.tdb_jd1, jnp.take(optical_inputs.tdb_jd1, triplet_indices, axis=0))
     assert_array_equal(batch.tdb_jd2, jnp.take(optical_inputs.tdb_jd2, triplet_indices, axis=0))
-    assert_array_equal(batch.input_indices, jnp.take(optical_inputs.input_indices, triplet_indices, axis=0))
+    assert_array_equal(batch.indices, jnp.take(optical_inputs.indices, triplet_indices, axis=0))

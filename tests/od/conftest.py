@@ -6,8 +6,8 @@ import difforb.spk as spk
 from difforb.spk.spk import Ephemeris
 
 
-DE441_SPK_PATH = Path(__file__).resolve().parents[2] / "data" / "spk" / "de441_2017_2025_excerpt.bsp"
-SB441_SPK_PATH = Path(__file__).resolve().parents[2] / "data" / "spk" / "sb441_2017_2025_excerpt.bsp"
+DE441_SPK_PATH = Path(__file__).resolve().parents[1] / "data" / "spk" / "de441_2017_2025_excerpt.bsp"
+SB441_SPK_PATH = Path(__file__).resolve().parents[1] / "data" / "spk" / "sb441_2017_2025_excerpt.bsp"
 
 
 @pytest.fixture

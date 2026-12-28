@@ -7,6 +7,8 @@ positions and line-of-sight vectors, resolves the effective sampling window,
 and gathers sampled triplets into batched arrays for the numerical solver.
 """
 
+from __future__ import annotations
+
 from typing import NamedTuple
 
 import jax
@@ -30,7 +32,7 @@ DEFAULT_T2_SAMPLING_RADIUS = 2
 class OpticalIODInputs(NamedTuple):
     """Prepared optical observations for angle-only initial orbit determination.
 
-    Parameters
+    Attributes
     ----------
     tdb_jd1 : Float[Array, "N"]
         Observation epochs in split Julian-date form. The time scale is
@@ -43,9 +45,9 @@ class OpticalIODInputs(NamedTuple):
         Observer positions in ``HELIO_ICRS``, in ``au``.
     los_unit : Float[Array, "N 3"]
         Line-of-sight unit vectors in ``HELIO_ICRS``.
-    input_indices : Int[Array, "N"]
-        Observation indices in the original mixed input order. These indices
-        are aligned with the globally time-sorted arrays stored in this object.
+    indices : Int[Array, "N"]
+        Stable observation indices aligned with the globally time-sorted
+        arrays stored in this object.
     """
 
     tdb_jd1: Float[Array, "N"]
@@ -53,7 +55,7 @@ class OpticalIODInputs(NamedTuple):
     tdb_jd: Float[Array, "N"]
     site_pos: Float[Array, "N 3"]
     los_unit: Float[Array, "N 3"]
-    input_indices: Int[Array, "N"]
+    indices: Int[Array, "N"]
 
 
 class IODSamplingWindow(NamedTuple):
@@ -67,10 +69,11 @@ class IODSamplingWindow(NamedTuple):
 class IODTripletBatch(NamedTuple):
     """Batched triplet arrays passed to the numerical IOD solver.
 
-    Parameters
+    Attributes
     ----------
-    indices : Int[Array, "M 3"]
-        Observation indices of each sampled triplet.
+    positions : Int[Array, "M 3"]
+        Zero-based positional indices into the time-sorted :class:`OpticalIODInputs`
+        arrays for each sampled triplet.
     site_pos : Float[Array, "M 3 3"]
         Observer positions at ``t1``, ``t2``, and ``t3`` in ``HELIO_ICRS``,
         in ``au``.
@@ -80,28 +83,28 @@ class IODTripletBatch(NamedTuple):
         High-order split Julian-date term of the triplet epochs in ``TDB``.
     tdb_jd2 : Float[Array, "M 3"]
         Low-order split Julian-date term of the triplet epochs in ``TDB``.
-    input_indices : Int[Array, "M 3"]
-        Original mixed-input indices of the sampled observations.
+    indices : Int[Array, "M 3"]
+        Stable observation indices of the sampled observations.
     """
 
-    indices: Int[Array, "M 3"]
+    positions: Int[Array, "M 3"]
     site_pos: Float[Array, "M 3 3"]
     los_unit: Float[Array, "M 3 3"]
     tdb_jd1: Float[Array, "M 3"]
     tdb_jd2: Float[Array, "M 3"]
-    input_indices: Int[Array, "M 3"]
+    indices: Int[Array, "M 3"]
 
 
 def build_optical_iod_inputs(
-        data: ObservationData,
-        sun: EphemerisBody,
-        earth: EphemerisBody | None = None,
+    observations: ObservationData,
+    sun: EphemerisBody,
+    earth: EphemerisBody | None = None,
 ) -> OpticalIODInputs:
     """Build one sorted optical arc for angle-only initial orbit determination.
 
     Parameters
     ----------
-    data : ObservationData
+    observations : ObservationData
         Single-target observation bundle. Radar observations are ignored by
         this preparation step.
     sun : EphemerisBody
@@ -118,20 +121,20 @@ def build_optical_iod_inputs(
     """
     if earth is None:
         earth = EphemerisBody("earth")
-    optical_obs = data.optical
+    optical_obs = observations.optical
     site = Site.from_code(optical_obs.rx_codes)
     site_state = site.state(optical_obs.t, frame=HELIO_ICRS, sun=sun, earth=earth)
     tdb_jd1 = site_state.tdb.jd1
     tdb_jd2 = site_state.tdb.jd2
     site_pos = site_state.pos
     los_unit = sph2car(optical_obs.values[:, 0], optical_obs.values[:, 1])
-    input_indices = jnp.asarray(optical_obs.input_indices, dtype=jnp.int32)
-    sort_idx = jnp.argsort(tdb_jd1 + tdb_jd2)
+    obs_indices = jnp.asarray(optical_obs.indices, dtype=jnp.int64)
+    sort_idx = jnp.asarray(np.argsort(np.asarray(tdb_jd1 + tdb_jd2, dtype=np.float64), kind="stable"), dtype=jnp.int64)
     tdb_jd1 = tdb_jd1[sort_idx]
     tdb_jd2 = tdb_jd2[sort_idx]
     site_pos = site_pos[sort_idx]
     los_unit = los_unit[sort_idx]
-    input_indices = input_indices[sort_idx]
+    obs_indices = obs_indices[sort_idx]
 
     return OpticalIODInputs(
         tdb_jd1=tdb_jd1,
@@ -139,13 +142,14 @@ def build_optical_iod_inputs(
         tdb_jd=tdb_jd1 + tdb_jd2,
         site_pos=site_pos,
         los_unit=los_unit,
-        input_indices=input_indices,
+        indices=obs_indices,
     )
 
 
 def resolve_sampling_window(
-        tdb_jd: Float[Array, "N"],
-        max_arc_days: float) -> IODSamplingWindow:
+    tdb_jd: Float[Array, "N"],
+    max_arc_days: float,
+) -> IODSamplingWindow:
     """Resolve the effective observation window used for triplet sampling.
 
     Parameters
@@ -197,9 +201,10 @@ def resolve_sampling_window(
 
 
 def sample_triplet_indices(
-        sampling_window: IODSamplingWindow,
-        num_candidates: int,
-        solve_key: Array) -> Int[Array, "N 3"]:
+    sampling_window: IODSamplingWindow,
+    num_candidates: int,
+    solve_key: Array,
+) -> Int[Array, "M 3"]:
     """Sample random observation triplets inside the effective IOD window.
 
     Parameters
@@ -213,8 +218,9 @@ def sample_triplet_indices(
 
     Returns
     -------
-    Int[Array, "N 3"]
-        Sampled triplet indices in ascending time order.
+    Int[Array, "M 3"]
+        Zero-based positional triplet indices into the sorted arc, in
+        ascending time order.
 
     Notes
     -----
@@ -238,16 +244,18 @@ def sample_triplet_indices(
 
 
 def build_triplet_batch(
-        optical_inputs: OpticalIODInputs,
-        triplet_indices: Int[Array, "N 3"]) -> IODTripletBatch:
+    optical_inputs: OpticalIODInputs,
+    triplet_indices: Int[Array, "M 3"],
+) -> IODTripletBatch:
     """Gather batched triplet arrays from prepared optical observations.
 
     Parameters
     ----------
     optical_inputs : OpticalIODInputs
         Prepared observer, line-of-sight, and epoch arrays.
-    triplet_indices : Int[Array, "N 3"]
-        Observation indices of the sampled triplets.
+    triplet_indices : Int[Array, "M 3"]
+        Zero-based positional indices of the sampled triplets into
+        ``optical_inputs``.
 
     Returns
     -------
@@ -255,10 +263,10 @@ def build_triplet_batch(
         Batched triplet arrays aligned with the sampled indices.
     """
     return IODTripletBatch(
-        indices=triplet_indices,
+        positions=triplet_indices,
         site_pos=jnp.take(optical_inputs.site_pos, triplet_indices, axis=0),
         los_unit=jnp.take(optical_inputs.los_unit, triplet_indices, axis=0),
         tdb_jd1=jnp.take(optical_inputs.tdb_jd1, triplet_indices, axis=0),
         tdb_jd2=jnp.take(optical_inputs.tdb_jd2, triplet_indices, axis=0),
-        input_indices=jnp.take(optical_inputs.input_indices, triplet_indices, axis=0),
+        indices=jnp.take(optical_inputs.indices, triplet_indices, axis=0),
     )

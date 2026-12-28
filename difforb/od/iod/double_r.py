@@ -1,7 +1,7 @@
 """Double-r initial orbit determination for angle-only observation triplets.
 
 This module implements the numerical Double-r iteration used by
-``difforb.od.iod.solver``. The solver works on batched triplets of observer
+``difforb.od.initial_orbit``. The solver works on batched triplets of observer
 positions, line-of-sight vectors, and split Julian dates, and returns the
 estimated state at the middle observation epoch together with the final angular
 residual norm.

@@ -1,20 +1,24 @@
-"""User-facing initial-orbit-determination solver and result types."""
+"""Internal numerical kernels for angle-only initial orbit determination."""
 
-from importlib import import_module
-from typing import Any
+from difforb.od.iod.double_r import DoubleRIODResult, double_r_iod
+from difforb.od.iod.sampling import (
+    IODSamplingWindow,
+    IODTripletBatch,
+    OpticalIODInputs,
+    build_optical_iod_inputs,
+    build_triplet_batch,
+    resolve_sampling_window,
+    sample_triplet_indices,
+)
 
-_EXPORTS = {
-    "IODResult": ("difforb.od.iod.result", "IODResult"),
-    "IODSolver": ("difforb.od.iod.solver", "IODSolver"),
-}
-
-__all__ = sorted(_EXPORTS)
-
-
-def __getattr__(name: str) -> Any:
-    if name in _EXPORTS:
-        module_name, attr_name = _EXPORTS[name]
-        value = getattr(import_module(module_name), attr_name)
-        globals()[name] = value
-        return value
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+__all__ = [
+    "DoubleRIODResult",
+    "IODSamplingWindow",
+    "IODTripletBatch",
+    "OpticalIODInputs",
+    "build_optical_iod_inputs",
+    "build_triplet_batch",
+    "double_r_iod",
+    "resolve_sampling_window",
+    "sample_triplet_indices",
+]

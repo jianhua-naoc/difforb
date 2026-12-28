@@ -43,12 +43,6 @@ def normalize_scalar_bool(name: str, value: Any) -> bool:
     return bool(item)
 
 
-coerce_scalar_float = normalize_scalar_float
-coerce_optional_scalar_float = normalize_optional_scalar_float
-coerce_scalar_int = normalize_scalar_int
-coerce_scalar_bool = normalize_scalar_bool
-
-
 def normalize_index_tuple(name: str, indices: Any) -> tuple[int, ...]:
     """Validate and convert a scalar integer or 1D iterable of integers to a tuple of ``int``.
 
