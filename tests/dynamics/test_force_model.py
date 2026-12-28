@@ -72,16 +72,16 @@ class SimpleParametrizedForce(ParametrizedForce):
         self.param_names = tuple(param_names)
 
     @property
-    def n_estimated_params(self):
+    def num_estimated_params(self):
         return self.params.shape[-1]
 
-    def get_estimated_params(self):
+    def get_all_estimated_params(self):
         return self.params
 
     def update_estimated_params(self, new_params):
         return SimpleParametrizedForce(new_params, self.param_names)
 
-    def get_estimated_param_names(self):
+    def get_all_estimated_param_names(self):
         return list(self.param_names)
 
     def __call__(self, tdb_jd1, tdb_jd2, state, args):
@@ -328,12 +328,13 @@ def test_rtn_distance_law_effect_call_and_estimated_params():
     print(
         "[force_model.rtn.effect] "
         f"max_abs_diff={float(jnp.max(jnp.abs(actual - expected))):+.12e} au/day^2 "
-        f"names={force.get_estimated_param_names()}"
+        f"names={force.get_all_estimated_param_names()}"
     )
 
     assert force.shape == ()
-    assert force.get_estimated_param_names() == ["Test_A1", "Test_A3"]
-    assert_allclose(force.get_estimated_params(), jnp.asarray([1.0e-10, 3.0e-10], dtype=float), atol=0.0, rtol=0.0)
+    assert force.num_estimated_params == 2
+    assert force.get_all_estimated_param_names() == ["Test_A1", "Test_A3"]
+    assert_allclose(force.get_all_estimated_params(), jnp.asarray([1.0e-10, 3.0e-10], dtype=float), atol=0.0, rtol=0.0)
     assert_allclose(actual, expected, atol=1.0e-24, rtol=0.0)
     assert_allclose(updated.params, jnp.asarray([9.0e-10, -2.0e-10, -8.0e-10], dtype=float), atol=0.0, rtol=0.0)
 
@@ -402,12 +403,13 @@ def test_specialized_rtn_effect_param_contracts(label, force, expected_names, ex
     print(
         "[force_model.rtn.specialized] "
         f"label={label:<18} "
-        f"names={force.get_estimated_param_names()}"
+        f"names={force.get_all_estimated_param_names()}"
     )
 
-    assert force.get_estimated_param_names() == expected_names
-    assert_allclose(force.get_estimated_params(), expected_params, atol=0.0, rtol=0.0)
-    assert_allclose(updated.get_estimated_params(), 2.0 * expected_params, atol=0.0, rtol=0.0)
+    assert force.num_estimated_params == len(expected_names)
+    assert force.get_all_estimated_param_names() == expected_names
+    assert_allclose(force.get_all_estimated_params(), expected_params, atol=0.0, rtol=0.0)
+    assert_allclose(updated.get_all_estimated_params(), 2.0 * expected_params, atol=0.0, rtol=0.0)
 
 
 def test_force_model_sums_forces():

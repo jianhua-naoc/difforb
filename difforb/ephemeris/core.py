@@ -356,6 +356,63 @@ def generate_vector_table_single_reorder(target: SmallBody, observer: Site, t_ob
 # 3. Optical Table
 # ==========================================
 
+# Shared topocentric pointing helper (used by optical and radar tables).
+def _compute_topocentric_angles_single(
+    t: Time,
+    site: Site,
+    direction: Float[Array, "3"],
+    *,
+    apply_refraction: bool = False,
+    weather: WeatherParams | None = None,
+) -> tuple[Float[Array, ""], Float[Array, ""], Float[Array, "3"]]:
+    """Return topocentric ``(azimuth_deg, elevation_deg, direction)`` for a site.
+
+    Space sites return ``NaN`` angles and keep ``direction`` unchanged. When
+    ``apply_refraction=True``, ground-site elevation and ``direction`` include
+    Auer-Standish atmospheric refraction.
+    """
+    ground_itrs = site.ground_itrs
+    cirs_pos = t.gcrs_to_cirs_matrix @ direction
+    tirs_pos = R3_single(t.ERA) @ cirs_pos
+    itrs_pos = t.polar_motion_matrix @ tirs_pos
+
+    sin_lat, cos_lat = jnp.sin(ground_itrs.geodetic_lat), jnp.cos(ground_itrs.geodetic_lat)
+    sin_lon, cos_lon = jnp.sin(ground_itrs.lon), jnp.cos(ground_itrs.lon)
+    enu_mat = jnp.array(
+        [
+            [-sin_lon, cos_lon, 0.0],
+            [-sin_lat * cos_lon, -sin_lat * sin_lon, cos_lat],
+            [cos_lat * cos_lon, cos_lat * sin_lon, sin_lat],
+        ]
+    )
+    enu_pos = enu_mat @ itrs_pos
+    azimuth = jnp.arctan2(enu_pos[0], enu_pos[1]) % (2.0 * jnp.pi)
+    elevation = jnp.arctan2(enu_pos[2], jnp.sqrt(enu_pos[0] ** 2 + enu_pos[1] ** 2))
+    if apply_refraction:
+        zenith_true = jnp.pi / 2.0 - elevation
+        zenith_obs = zenith_true
+        for _ in range(3):
+            xi = auer_standish_refraction_single(
+                zenith_obs, ground_itrs.geodetic_lat, ground_itrs.geodetic_alt, weather,
+            )
+            zenith_obs = zenith_true - xi
+        elevation = jnp.pi / 2.0 - zenith_obs
+        cel_obs = jnp.cos(elevation)
+        enu_pos_refracted = jnp.array(
+            [jnp.sin(azimuth) * cel_obs, jnp.cos(azimuth) * cel_obs, jnp.sin(elevation)]
+        )
+        itrs_pos_refracted = enu_mat.T @ enu_pos_refracted
+        tirs_pos_refracted = t.inversed_polar_motion_matrix @ itrs_pos_refracted
+        cirs_pos_refracted = R3_single(-t.ERA) @ tirs_pos_refracted
+        refracted_pos = t.cirs_to_gcrs_matrix @ cirs_pos_refracted
+        direction = jnp.where(site.is_ground, refracted_pos, direction)
+
+    nan = jnp.full_like(azimuth, jnp.nan)
+    azimuth_deg = jnp.where(site.is_ground, jnp.rad2deg(azimuth), nan)
+    elevation_deg = jnp.where(site.is_ground, jnp.rad2deg(elevation), nan)
+    return azimuth_deg, elevation_deg, direction
+
+
 def generate_optical_table_single(t_obs: Time, observer: Site, target: SmallBody, apply_refraction: bool,
                                   weather: WeatherParams,
                                   sun: EphemerisBody, earth: EphemerisBody) -> OpticalTable:
@@ -406,36 +463,9 @@ def generate_optical_table_single(t_obs: Time, observer: Site, target: SmallBody
 
     # For ground sites, also build topocentric azimuth and elevation. Space
     # rows are masked to ``NaN`` after the calculation.
-    ground_itrs = observer.ground_itrs
-    cirs_pos = t_obs.gcrs_to_cirs_matrix @ aberrated_pos
-    tirs_pos = R3_single(t_obs.ERA) @ cirs_pos
-    itrs_pos = t_obs.polar_motion_matrix @ tirs_pos
-
-    sin_lat, cos_lat = jnp.sin(ground_itrs.geodetic_lat), jnp.cos(ground_itrs.geodetic_lat)
-    sin_lon, cos_lon = jnp.sin(ground_itrs.lon), jnp.cos(ground_itrs.lon)
-    enu_mat = jnp.array(
-        [[-sin_lon, cos_lon, 0, ], [-sin_lat * cos_lon, -sin_lat * sin_lon, cos_lat],
-         [cos_lat * cos_lon, cos_lat * sin_lon, sin_lat]])
-    enu_pos = enu_mat @ itrs_pos
-    azimuth = jnp.arctan2(enu_pos[0], enu_pos[1]) % (2. * jnp.pi)
-    elevation = jnp.arctan2(enu_pos[2], jnp.sqrt(enu_pos[0] ** 2 + enu_pos[1] ** 2))
-    zenith_true = jnp.pi / 2. - elevation
-    if apply_refraction:
-        zenith_obs = zenith_true
-        for _ in range(3):
-            xi = auer_standish_refraction_single(zenith_obs, ground_itrs.geodetic_lat, ground_itrs.geodetic_alt,
-                                                 weather)
-            zenith_obs = zenith_true - xi
-        elevation = jnp.pi / 2. - zenith_obs
-        cel_obs = jnp.cos(elevation)
-        enu_pos_refracted = jnp.array([jnp.sin(azimuth) * cel_obs, jnp.cos(azimuth) * cel_obs, jnp.sin(elevation)])
-        itrs_pos_refracted = enu_mat.T @ enu_pos_refracted
-        tirs_pos_refracted = t_obs.inversed_polar_motion_matrix @ itrs_pos_refracted
-        cirs_pos_refracted = R3_single(-t_obs.ERA) @ tirs_pos_refracted
-        refracted_pos = t_obs.cirs_to_gcrs_matrix @ cirs_pos_refracted
-        aberrated_pos = jnp.where(observer.is_ground, refracted_pos, aberrated_pos)
-    azimuth = jnp.where(observer.is_ground, jnp.rad2deg(azimuth), jnp.full_like(astro_ra, jnp.nan))
-    elevation = jnp.where(observer.is_ground, jnp.rad2deg(elevation), jnp.full_like(astro_dec, jnp.nan))
+    azimuth, elevation, aberrated_pos = _compute_topocentric_angles_single(
+        t_obs, observer, aberrated_pos, apply_refraction=apply_refraction, weather=weather,
+    )
 
     # Rotate from ``ICRS`` to true-equator coordinates of date.
     NPB_mat = t_obs.nutation_matrix @ t_obs.precession_bias_matrix
@@ -489,23 +519,7 @@ def generate_optical_table_single_reorder(target: SmallBody, observer: Site, t_o
 # 4. Radar Table
 # ==========================================
 
-def _radar_table_from_observation(t: Time, epoch_at: str, radar_obs) -> RadarTable:
-    """Build one radar table from a reduced radar observation."""
-    return RadarTable(
-        t=t,
-        epoch_at=epoch_at,
-        radar_delay=radar_obs.delay,
-        radar_range=radar_obs.range,
-        radar_doppler=radar_obs.doppler_shift,
-        radar_rate=radar_obs.rate,
-        tx_azimuth=radar_obs.tx_azimuth,
-        tx_elevation=radar_obs.tx_elevation,
-        rx_azimuth=radar_obs.rx_azimuth,
-        rx_elevation=radar_obs.rx_elevation,
-    )
-
-
-def generate_radar_table_single(t: Time, rx: Site, tx: Site, tx_freq: float,
+def generate_radar_table_single(t: Time, rx: Site, tx: Site | None, tx_freq: float,
                                 target: SmallBody, sun: EphemerisBody, earth: EphemerisBody,
                                 epoch_at: str = "receive") -> RadarTable:
     """Build one radar table.
@@ -550,7 +564,25 @@ def generate_radar_table_single(t: Time, rx: Site, tx: Site, tx_freq: float,
         radar_obs = compute_radar_obs_single(t, rx, tx, tx_freq, target, radar_context)
     else:
         radar_obs = compute_radar_obs_transmit_single(t, rx, tx, tx_freq, target, radar_context)
-    return _radar_table_from_observation(t, epoch_at, radar_obs)
+
+    tx_azimuth, tx_elevation, _ = _compute_topocentric_angles_single(
+        radar_obs.up_path.start.tdb.time, tx, radar_obs.up_path.pos,
+    )
+    rx_azimuth, rx_elevation, _ = _compute_topocentric_angles_single(
+        radar_obs.down_path.end.tdb.time, rx, radar_obs.down_path.pos,
+    )
+    return RadarTable(
+        t=t,
+        epoch_at=epoch_at,
+        radar_delay=radar_obs.delay,
+        radar_range=radar_obs.range,
+        radar_doppler=radar_obs.doppler_shift,
+        radar_rate=radar_obs.rate,
+        tx_azimuth=tx_azimuth,
+        tx_elevation=tx_elevation,
+        rx_azimuth=rx_azimuth,
+        rx_elevation=rx_elevation,
+    )
 
 
 def generate_radar_table_single_reorder(target: SmallBody, rx: Site, tx: Site, tx_freq: float,

@@ -61,12 +61,12 @@ class ParametrizedForce(Force):
 
     @property
     @abstractmethod
-    def n_estimated_params(self) -> int:
+    def num_estimated_params(self) -> int:
         """Number of estimable parameters."""
         pass
 
     @abstractmethod
-    def get_estimated_params(self) -> Float[Array, "N_estimated"]:
+    def get_all_estimated_params(self) -> Float[Array, "N_estimated"]:
         """Return the current estimated parameters."""
         pass
 
@@ -76,6 +76,6 @@ class ParametrizedForce(Force):
         pass
 
     @abstractmethod
-    def get_estimated_param_names(self) -> List[str]:
+    def get_all_estimated_param_names(self) -> List[str]:
         """Return the names of the estimated parameters."""
         pass

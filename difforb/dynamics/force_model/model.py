@@ -97,9 +97,14 @@ class ForceModel(BatchableObject):
             acc = acc + term
         return acc
 
+    @property
+    def num_estimated_params(self) -> int:
+        """Return the total number of estimated parameters across all force terms."""
+        return sum(f.num_estimated_params for f in self.forces if isinstance(f, ParametrizedForce))
+
     def get_all_estimated_params(self) -> Float[Array, "N_all_estimated"]:
         """Collect all estimated parameters into one array."""
-        params = [f.get_estimated_params() for f in self.forces if isinstance(f, ParametrizedForce)]
+        params = [f.get_all_estimated_params() for f in self.forces if isinstance(f, ParametrizedForce)]
         return jnp.concatenate(params, axis=-1) if params else jnp.array([])
 
     def update_estimated_params(self, estimated_params: Float[Array, "N_all_estimated"]) -> 'ForceModel':
@@ -109,7 +114,7 @@ class ForceModel(BatchableObject):
 
         for force in self.forces:
             if isinstance(force, ParametrizedForce):
-                n = force.n_estimated_params
+                n = force.num_estimated_params
                 new_params = estimated_params[..., cursor:cursor + n]
                 new_force = force.update_estimated_params(new_params)
                 new_forces.append(new_force)
@@ -123,7 +128,7 @@ class ForceModel(BatchableObject):
         names = []
         for force in self.forces:
             if isinstance(force, ParametrizedForce):
-                names.extend(force.get_estimated_param_names())
+                names.extend(force.get_all_estimated_param_names())
         return names
 
     @property

@@ -126,17 +126,17 @@ class RTNDistanceLawNonGravEffect(ParametrizedForce):
         self.sun = sun if sun is not None else EphemerisBody("sun")
 
     @property
-    def n_estimated_params(self) -> int:
+    def num_estimated_params(self) -> int:
         """Return the number of estimated force parameters."""
         return len(self.estimated_indices)
 
-    def get_estimated_params(self) -> Float[Array, "N_estimated"]:
+    def get_all_estimated_params(self) -> Float[Array, "N_estimated"]:
         """Return the selected non-gravitational parameters.
 
         Returns
         -------
         Float[Array, "N_estimated"]
-            Acceleration components in ``au / day^2`` and cometary ``DT`` in days, ordered by :meth:`get_estimated_param_names`.
+            Acceleration components in ``au / day^2`` and cometary ``DT`` in days, ordered by :meth:`get_all_estimated_param_names`.
         """
         return self.params[..., self.estimated_indices]
 
@@ -146,7 +146,7 @@ class RTNDistanceLawNonGravEffect(ParametrizedForce):
         Parameters
         ----------
         new_params : Float[Array, "N_estimated"]
-            New acceleration components in ``au / day^2`` and cometary ``DT`` in days, ordered by :meth:`get_estimated_param_names`.
+            New acceleration components in ``au / day^2`` and cometary ``DT`` in days, ordered by :meth:`get_all_estimated_param_names`.
 
         Returns
         -------
@@ -156,7 +156,7 @@ class RTNDistanceLawNonGravEffect(ParametrizedForce):
         updated_params = self.params.at[..., self.estimated_indices].set(jnp.asarray(new_params))
         return eqx.tree_at(lambda f: f.params, self, updated_params)
 
-    def get_estimated_param_names(self) -> List[str]:
+    def get_all_estimated_param_names(self) -> List[str]:
         """Return the names of the selected ``RTN`` parameters."""
         return list(self.estimated_param_names)
 
@@ -248,7 +248,33 @@ class CometOutgassingEffect(RTNDistanceLawNonGravEffect):
 
 
 class EmpiricalYarkovskyEffect(RTNDistanceLawNonGravEffect):
-    """Empirical Yarkovsky-like effect represented by one transverse ``RTN`` term."""
+    """Empirical Yarkovsky-like transverse acceleration in the RTN frame.
+
+    Specializes :class:`RTNDistanceLawNonGravEffect` to a single transverse
+    parameter ``A2`` with ``A1 = A3 = 0``.
+
+    Parameters
+    ----------
+    sun : EphemerisBody, optional
+        Solar ephemeris body providing heliocentric position, velocity, and GM.
+    estimated_params : tuple[str, ...], default=("A2",)
+        Parameters marked free for differential correction (only ``"A2"`` is
+        supported).
+    A2 : float or array-like, default=0.0
+        Transverse non-gravitational acceleration coefficient (au/day^2).
+    alpha : float or array-like, default=1.0
+        Normalization constant in the Marsden distance law ``g(r)``.
+    r0 : float or array-like, default=1.0
+        Reference heliocentric distance (au).
+    m : float or array-like, default=2.0
+        Power-law exponent in ``(r / r0)^(-m)``.
+    n : float or array-like, default=1.0
+        Inner exponent in ``(1 + (r / r0)^n)^(-k)``.
+    k : float or array-like, default=0.0
+        Outer exponent in ``(1 + (r / r0)^n)^(-k)``.
+    param_prefix : str, default="Yarkovsky"
+        Prefix used for parameter names in orbit-determination fits.
+    """
 
     def __init__(self, sun: EphemerisBody | None = None, estimated_params: Tuple[str, ...] = ('A2',),
                  A2: Float[ArrayLike, "..."] = 0.,
@@ -275,7 +301,33 @@ class EmpiricalYarkovskyEffect(RTNDistanceLawNonGravEffect):
 
 
 class EmpiricalRadiationPressure(RTNDistanceLawNonGravEffect):
-    """Empirical solar-radiation-pressure-like effect represented by one radial ``RTN`` term."""
+    """Empirical solar-radiation-pressure radial acceleration in the RTN frame.
+
+    Specializes :class:`RTNDistanceLawNonGravEffect` to a single radial
+    parameter ``A1`` with ``A2 = A3 = 0``.
+
+    Parameters
+    ----------
+    sun : EphemerisBody, optional
+        Solar ephemeris body providing heliocentric position, velocity, and GM.
+    estimated_params : tuple[str, ...], default=("A1",)
+        Parameters marked free for differential correction (only ``"A1"`` is
+        supported).
+    A1 : float or array-like, default=0.0
+        Radial non-gravitational acceleration coefficient (au/day^2).
+    alpha : float or array-like, default=1.0
+        Normalization constant in the Marsden distance law ``g(r)``.
+    r0 : float or array-like, default=1.0
+        Reference heliocentric distance (au).
+    m : float or array-like, default=2.0
+        Power-law exponent in ``(r / r0)^(-m)``.
+    n : float or array-like, default=1.0
+        Inner exponent in ``(1 + (r / r0)^n)^(-k)``.
+    k : float or array-like, default=0.0
+        Outer exponent in ``(1 + (r / r0)^n)^(-k)``.
+    param_prefix : str, default="RadiationPressure"
+        Prefix used for parameter names in orbit-determination fits.
+    """
 
     def __init__(self, sun: EphemerisBody | None = None, estimated_params: Tuple[str, ...] = ('A1',),
                  A1: Float[ArrayLike, "..."] = 0.,

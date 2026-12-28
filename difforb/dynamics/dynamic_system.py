@@ -13,7 +13,14 @@ if TYPE_CHECKING:
 
 
 class DynamicSystem:
-    """Collection of perturbing bodies and extra forces used to build a force model."""
+    """Builder that groups perturbing bodies and non-gravitational forces into a ``ForceModel``.
+
+    Use :meth:`from_standard_system` for the Sun, major planets, and Moon with
+    PPN gravity, or :meth:`from_extended_system` to include the 16 perturbing
+    main-belt asteroids from ``sb441-n16.bsp``. Additional bodies and
+    non-gravitational forces can be attached with :meth:`add_body` and
+    :meth:`add_non_grav_force` before calling :meth:`build_force_model`.
+    """
 
     def __init__(self):
         """Initialize an empty dynamic system."""
