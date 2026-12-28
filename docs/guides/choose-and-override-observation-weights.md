@@ -72,29 +72,24 @@ observatories, wrap the baseline policy in `InteractiveWeightPolicy`.
 
 | Member | Role |
 | --- | --- |
-| `InteractiveWeightPolicy(default_policy, additional_policies=None)` | Register the default policy and any extra policies available to `select_scheme(...)`. |
-| `set_manual_optical(indices, ra_unc, dec_unc, correlation=0.0)` | Override optical $1\sigma$ uncertainties (in radians) and optional RA/Dec correlation for the given `indices`. |
-| `set_manual_radar(indices, unc)` | Override radar $1\sigma$ uncertainty (in native $\mu\mathrm{s}$ or Hz) for the given `indices`. |
-| `select_scheme(indices, policy)` | Switch selected observations to one of the registered policy instances. |
-| `get_all_policy_results(obs)` | Evaluate every registered policy on `obs` and return a `{policy: WeightResult}` mapping for side-by-side inspection. |
-| `restore_default_policy(indices=None)` | Clear overrides for selected observations (or for all observations if omitted). |
+| `InteractiveWeightPolicy(default_policy, additional_policies=None)` | Create an immutable policy wrapping `default_policy`, with optional extra policies for `get_all_policy_results(...)`. |
+| `with_policy(indices, policy)` | Return a new policy assigning any `UnitWeightPolicy` instance to the given `indices`. |
+| `with_manual_optical(indices, ra_unc, dec_unc, correlation=0.0)` | Return a new policy overriding optical $1\sigma$ uncertainties (in radians) and optional RA/Dec correlation for the given `indices`. |
+| `with_manual_radar(indices, unc)` | Return a new policy overriding radar $1\sigma$ uncertainty (in native $\mu\mathrm{s}$ or Hz) for the given `indices`. |
+| `get_all_policy_results(observations)` | Evaluate every available unit policy on `observations` and return a `{policy: WeightResult}` mapping for side-by-side inspection. |
+| `restore(indices)` / `clear()` | Return a new policy clearing overrides for selected `indices` or for all observations. |
 
-Below we register `VFCC17WeightPolicy` as the default and `ADESWeightPolicy` as an additional policy, set an explicit
-manual uncertainty on observation 10, and switch all observatory W74 observations from 2025 March 3 to reported ADES uncertainties
-using `obs.select(...).indices`:
+Below we wrap `VFCC17WeightPolicy` inside `InteractiveWeightPolicy`, apply a manual uncertainty to observation 10,
+and switch all observatory W74 observations from 2025 March 3 to reported ADES uncertainties using
+`obs.select(...).indices`:
 
 ```python
 from difforb.astrometry import InteractiveWeightPolicy
 
-vfcc_policy = VFCC17WeightPolicy()
-ades_policy = ADESWeightPolicy()
-interactive = InteractiveWeightPolicy(
-    default_policy=vfcc_policy,
-    additional_policies=[ades_policy],
-)
+interactive = InteractiveWeightPolicy(VFCC17WeightPolicy())
 
 # 1. Manual uncertainty on one optical observation (in radians)
-interactive.set_manual_optical(
+interactive = interactive.with_manual_optical(
     [10],
     ra_unc=np.deg2rad(1.0 / 3600.0),
     dec_unc=np.deg2rad(1.5 / 3600.0),
@@ -110,7 +105,7 @@ for idx in [9, 10]:
 # 2. Switch one observatory's night to reported ADES uncertainties
 w74_ids = obs.select(observatory="W74", date="2025-03-03").indices
 print("\nW74 on 2025-03-03 indices:", w74_ids.tolist())
-interactive.select_scheme(w74_ids, ades_policy)
+interactive = interactive.with_policy(w74_ids, ADESWeightPolicy())
 r_sel = interactive.weights(obs)
 for idx in w74_ids:
     pos = int(np.flatnonzero(obs.optical.indices == idx)[0])
@@ -138,18 +133,18 @@ remains on `VFCC17`. For observatory W74 on 2025 March 3, the 5 selected observa
 `ADES`, with reported $1\sigma$ uncertainties between 0.034 and 0.046 arcsec.
 
 !!! warning
-    `select_scheme(...)` checks object identity in `available_policies` (`default_policy` and `additional_policies`).
-    Therefore, reuse the exact policy instance passed to `InteractiveWeightPolicy(...)`. `set_manual_optical(...)`
+    `InteractiveWeightPolicy` is immutable. Always assign the return value of `with_policy(...)`,
+    `with_manual_optical(...)`, `with_manual_radar(...)`, `restore(...)`, and `clear()`. `with_manual_optical(...)`
     expects uncertainties in radians, and all override methods expect stable `indices` rather than positional table
     indices.
 
 ## 3. Restore default weights
 
-To revert selected overrides back to `default_policy`, call `restore_default_policy(indices)` (or call
-`restore_default_policy()` with no argument to clear every override):
+To revert selected overrides back to `default_policy`, call `restore(indices)` (or call `clear()` to remove every
+override):
 
 ```python
-interactive.restore_default_policy([10])
+interactive = interactive.restore([10])
 r_rest = interactive.weights(obs)
 print(
     f"After restore([10]): id=10  source={r_rest.optical_sources[10]}  "

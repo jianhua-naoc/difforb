@@ -68,7 +68,7 @@ Read [Concepts](../concepts/index.md) for the physical and mathematical models b
 - [Observatory and Tracklet Residuals](analyze-residuals-by-observatory-and-tracklet.md): filter `fit.residuals`, aggregate
   observatory and tracklet statistics, and evaluate newly arrived observations.
 - [Outlier Rejection](configure-outlier-rejection-for-orbit-determination.md): configure immutable
-  `CarpinoOutlierPolicy` thresholds, manual `force_outliers` and `force_inliers` overrides, and single-fit overrides.
+  `CarpinoOutlierPolicy` thresholds and manual `force_outliers` and `force_inliers` overrides.
 - [Non-Gravitational Parameters](estimate-nongravitational-parameters-in-differential-correction.md): estimate Marsden or
   Yarkovsky non-gravitational parameters jointly with the orbit.
 - [Comet Photocenter Offset](estimate-comet-photocenter-offset.md): estimate a global optical `S0` photocenter offset

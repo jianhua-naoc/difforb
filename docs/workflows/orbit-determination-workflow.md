@@ -59,8 +59,7 @@ Online archives evolve over time as observatories submit new observations or re-
 ## 2. Configure the dynamical model and `OrbitEstimator`
 
 Use the extended dynamical system (`DynamicSystem.from_extended_system(ephemeris)`) integrated with 15th-order
-`GaussRadauIntegrator` (`GR15`, `tol=1e-12`). For the baseline fit, wrap `VFCC17WeightPolicy` inside
-`InteractiveWeightPolicy` (registering `ADESWeightPolicy` as an additional policy for later reweighting), apply
+`GaussRadauIntegrator` (`GR15`, `tol=1e-12`). For the baseline fit, use `VFCC17WeightPolicy`, apply
 `EgglDebiasPolicy`, and configure `CarpinoOutlierPolicy` with stricter optical thresholds (`chi2_reject_2d=3.5`,
 `chi2_recover_2d=2.5`):
 
@@ -81,15 +80,11 @@ integrator = GaussRadauIntegrator(max_steps=4096)
 
 vfcc = VFCC17WeightPolicy()
 ades = ADESWeightPolicy()
-baseline_weights = InteractiveWeightPolicy(
-    default_policy=vfcc,
-    additional_policies=[ades],
-)
 
 estimator = OrbitEstimator(
     force_model=force_model,
     integrator=integrator,
-    weight_policy=baseline_weights,
+    weight_policy=vfcc,
     debias_policy=EgglDebiasPolicy(),
     outlier_policy=CarpinoOutlierPolicy(
         chi2_reject_2d=3.5,
@@ -168,11 +163,7 @@ from difforb.od import OrbitComparison
 
 w74_indices = obs.select(kind="optical", observatory="W74").indices
 
-final_weights = InteractiveWeightPolicy(
-    default_policy=vfcc,
-    additional_policies=[ades],
-)
-final_weights.select_scheme(w74_indices, ades)
+final_weights = InteractiveWeightPolicy(vfcc).with_policy(w74_indices, ades)
 
 final_fit = baseline_fit.refit(weight_policy=final_weights, method=method)
 

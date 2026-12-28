@@ -85,20 +85,23 @@ and restores observation 351 to automatic handling. Meanwhile, `base_policy` ret
 `CarpinoOutlierPolicy` is immutable, always assign the return value of `.force_outlier(...)` or `.force_inlier(...)`.
 Calling `.force_outlier(i)` also removes `i` from `force_inliers` (and vice versa).
 
-## 3. Apply single-fit overrides
+## 3. Apply manual overrides with `estimator.replace(...)`
 
-Often you want to test holding out one observatory or protecting radar measurements for a single diagnostic run without
-constructing a separate policy object. Passing `force_outliers=` or `force_inliers=` directly to `estimator.fit(...)`
-applies those overrides for that solve alone.
+To test holding out one observatory or protecting radar measurements without modifying the baseline `estimator`,
+derive an updated `CarpinoOutlierPolicy` and pass it to `estimator.replace(outlier_policy=...)`.
 
 Starting from the **2025 BC10** baseline orbit (`fit.orbit`, 805/807 inliers, nRMS = 0.2916), we mark the 8 Goldstone
-DSS-14 radar observations (`observatory="-14"`) as `force_outliers` in one call and `force_inliers` in another:
+DSS-14 radar observations (`observatory="-14"`) as `force_outliers` in one fit and `force_inliers` in another:
 
 ```python
 radar_ids = obs.select(observatory="-14").indices
 
-fit_excl_radar = estimator.fit(obs, initial_orbit=fit.orbit, force_outliers=radar_ids)
-fit_protect_radar = estimator.fit(obs, initial_orbit=fit.orbit, force_inliers=radar_ids)
+fit_excl_radar = estimator.replace(
+    outlier_policy=estimator.outlier_policy.force_outlier(radar_ids)
+).fit(obs, initial_orbit=fit.orbit)
+fit_protect_radar = estimator.replace(
+    outlier_policy=estimator.outlier_policy.force_inlier(radar_ids)
+).fit(obs, initial_orbit=fit.orbit)
 
 m_excl = fit_excl_radar.residuals.summary_metrics()
 m_prot = fit_protect_radar.residuals.summary_metrics()
@@ -111,7 +114,7 @@ Force-outlier -14 (8 observations): inliers=797/807, force_outliers=8, nRMS=0.28
 Force-inlier -14 (8 observations):  inliers=805/807, force_inliers=8, nRMS=0.2916
 ```
 
-A key advantage of `force_outliers=` over removing observations with `obs.drop(...)` is that forced-out observations
+A key advantage of `force_outlier(...)` over removing observations with `obs.drop(...)` is that forced-out observations
 remain in `fit.residuals.force_outliers` with finite O-C residuals and Carpino $\chi^2$ values computed from the
 fitted orbit:
 

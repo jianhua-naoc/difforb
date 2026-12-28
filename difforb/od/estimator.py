@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from typing import Literal, NamedTuple
 
-import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
+from jax import Array
+from jaxtyping import Bool
 
 from difforb.astrometry.data import ObservationData
 from difforb.astrometry.debias import DebiasPolicy, EgglDebiasPolicy
@@ -19,7 +20,6 @@ from difforb.body.ephbody import EphemerisBody
 from difforb.body.smallbody import Orbit, SmallBody
 from difforb.core.device import put_arrays
 from difforb.core.state.frame import BCRS
-from difforb.core.state.state import State
 from difforb.core.time.timescale import TDBView, Time
 from difforb.dynamics.force_model import ForceModel
 from difforb.integrator.base import NumericalIntegrator
@@ -40,7 +40,6 @@ _DEFAULT_STAGES: tuple[float, ...] = (60.0, 180.0, float("inf"))
 
 
 class _FitRun(NamedTuple):
-    outlier_policy: OutlierPolicy | None
     method: LevenbergMarquardt
     epoch: Time | TDBView | EpochStrategy
     verbose: bool | EventCallback
@@ -49,7 +48,8 @@ class _FitRun(NamedTuple):
     earth: EphemerisBody
 
 
-class OrbitEstimator(eqx.Module):
+@dataclasses.dataclass(frozen=True)
+class OrbitEstimator:
     """Immutable orbit-estimation recipe combining dynamics, policies, and parameterization.
 
     Parameters
@@ -86,17 +86,17 @@ class OrbitEstimator(eqx.Module):
     """
 
     force_model: ForceModel
-    integrator: NumericalIntegrator = eqx.field(default_factory=GaussRadauIntegrator)
-    weight_policy: WeightPolicy = eqx.field(static=True, default_factory=VFCC17WeightPolicy)
-    debias_policy: DebiasPolicy | None = eqx.field(static=True, default_factory=EgglDebiasPolicy)
-    outlier_policy: OutlierPolicy | None = eqx.field(default_factory=CarpinoOutlierPolicy)
+    integrator: NumericalIntegrator = dataclasses.field(default_factory=GaussRadauIntegrator)
+    weight_policy: WeightPolicy = dataclasses.field(default_factory=VFCC17WeightPolicy)
+    debias_policy: DebiasPolicy | None = dataclasses.field(default_factory=EgglDebiasPolicy)
+    outlier_policy: OutlierPolicy | None = dataclasses.field(default_factory=CarpinoOutlierPolicy)
     photocenter: PhotocenterCorrection | None = None
-    orbit_representation: OrbitRepresentation = eqx.field(static=True, default=BCRS)
+    orbit_representation: OrbitRepresentation = BCRS
     prior: GaussianPrior | None = None
     sun: EphemerisBody | None = None
     earth: EphemerisBody | None = None
 
-    def __check_init__(self) -> None:
+    def __post_init__(self) -> None:
         checks = (
             ("force_model", self.force_model, ForceModel, False),
             ("integrator", self.integrator, NumericalIntegrator, False),
@@ -124,23 +124,22 @@ class OrbitEstimator(eqx.Module):
             self.earth if self.earth is not None else EphemerisBody("earth"),
         )
 
-    def _copy_for_fit(self, effective_outlier_policy: OutlierPolicy | None) -> OrbitEstimator:
-        # Copy mutable weight_policy (e.g. InteractiveWeightPolicy) so later in-place edits
-        # cannot silently alter an already-produced OrbitFit when `.refit()` is called.
-        return dataclasses.replace(
-            self, weight_policy=self.weight_policy.copy(), outlier_policy=effective_outlier_policy,
-        )
-
-    def _effective_outlier_policy(
+    def _build_inputs(
         self,
+        observations: ObservationData,
         *,
-        force_outliers: int | Iterable[int] | None = None,
-        force_inliers: int | Iterable[int] | None = None,
-    ) -> OutlierPolicy | None:
-        if force_outliers is None and force_inliers is None:
-            return self.outlier_policy
-        base = self.outlier_policy if self.outlier_policy is not None else CarpinoOutlierPolicy(enable_auto=False)
-        return base.with_overrides(force_outliers=force_outliers, force_inliers=force_inliers)
+        sun: EphemerisBody,
+        earth: EphemerisBody,
+    ) -> tuple[ObservationBlock, ObservationPredictor]:
+        block = ObservationBlock.from_weights(observations, self.weight_policy.weights(observations))
+        predictor = ObservationPredictor.build(
+            observations,
+            debias_policy=self.debias_policy,
+            integrator=self.integrator,
+            sun=sun,
+            earth=earth,
+        )
+        return block, predictor
 
     @staticmethod
     def _snap_epoch_to_half_jd(tdb_jd: float) -> TDBView:
@@ -162,7 +161,6 @@ class OrbitEstimator(eqx.Module):
         block: ObservationBlock,
         initial_orbit: Orbit,
         epoch: Time | TDBView | EpochStrategy,
-        outlier_policy: OutlierPolicy | None = None,
     ) -> TDBView:
         if isinstance(epoch, (Time, TDBView)):
             return _as_tdb_view(epoch, "epoch")
@@ -175,29 +173,33 @@ class OrbitEstimator(eqx.Module):
             cov = np.asarray(block.base_covariance, dtype=float)
             is_opt = np.asarray(block.is_optical, dtype=bool)
             active = (
-                np.asarray(outlier_policy.initial_inlier_mask(block), dtype=bool)
-                if outlier_policy is not None
+                np.asarray(self.outlier_policy.initial_inlier_mask(block), dtype=bool)
+                if self.outlier_policy is not None
                 else np.asarray(block.valid_mask, dtype=bool)
             )
-            # Avoid mixing incompatible physical units (rad^-2 vs us^-2 / Hz^-2):
-            # use optical weights whenever active optical observations exist.
+            # Avoid mixing incompatible physical units (rad^-2 vs us^-2 vs Hz^-2):
+            # prefer optical weights, then radar delay weights, then Doppler weights.
             use_opt = is_opt & active
             if np.any(use_opt):
                 inv_var = 1.0 / np.maximum(cov[:, 0, 0], 1e-300) + 1.0 / np.maximum(cov[:, 1, 1], 1e-300)
                 weights = np.where(use_opt, inv_var, 0.0)
             else:
+                is_delay = np.zeros(block.num_observations, dtype=bool)
+                if observations.has_radar:
+                    is_delay[block.num_optical:] = np.asarray(observations.radar.is_delay, dtype=bool)
+                use_radar = (is_delay & active) if np.any(is_delay & active) else active
                 inv_var = 1.0 / np.maximum(cov[:, 0, 0], 1e-300)
-                weights = np.where(active, inv_var, 0.0)
+                weights = np.where(use_radar, inv_var, 0.0)
             total_w = float(np.sum(weights))
             return self._snap_epoch_to_half_jd(float(np.sum(weights * all_jd) / total_w)) if total_w > 0.0 else initial_orbit.tdb
         raise ValueError(f"`epoch` must be Time, TDBView, or in {{'keep', 'arc_midpoint', 'weighted_mean'}}, got {epoch!r}.")
 
-    def _recenter_orbit(self, orbit: Orbit, target_epoch: TDBView, sun: EphemerisBody, earth: EphemerisBody) -> State:
+    def _recenter_orbit(self, orbit: Orbit, target_epoch: TDBView, sun: EphemerisBody, earth: EphemerisBody) -> Orbit:
+        delta = float((target_epoch.jd1 - orbit.tdb.jd1) + (target_epoch.jd2 - orbit.tdb.jd2))
+        if abs(delta) <= 1e-9:
+            return orbit
         body = SmallBody.create(orbit, sun=sun, earth=earth)
         state = body.orbit0
-        delta = float((target_epoch.jd1 - state.tdb.jd1) + (target_epoch.jd2 - state.tdb.jd2))
-        if abs(delta) <= 1e-9:
-            return state
         t_start, t_end = (state.tdb, target_epoch) if delta >= 0.0 else (target_epoch, state.tdb)
         return body.propagate(t_start, t_end, self.force_model, self.integrator, grid=False).state(target_epoch)
 
@@ -245,34 +247,33 @@ class OrbitEstimator(eqx.Module):
     def _fit_single_stage(
         self, observations: ObservationData, initial_orbit: Orbit, run: _FitRun, *, iod_result: IODResult | None = None,
     ) -> OrbitFit:
-        block = ObservationBlock.from_weights(observations, self.weight_policy.weights(observations))
-        target_epoch = self._resolve_target_epoch(observations, block, initial_orbit, run.epoch, run.outlier_policy)
+        block, predictor = self._build_inputs(observations, sun=run.sun, earth=run.earth)
+        target_epoch = self._resolve_target_epoch(observations, block, initial_orbit, run.epoch)
         centered = self._recenter_orbit(initial_orbit, target_epoch, run.sun, run.earth)
 
         spec = ParameterSpec(
             self.orbit_representation, target_epoch, self.force_model, self.photocenter,
             sun=run.sun, earth=run.earth,
         )
-        predictor = ObservationPredictor.build(
-            observations, debias_policy=self.debias_policy, integrator=self.integrator,
-            sun=run.sun, earth=run.earth,
-        )
         bound_prior = self.prior.bind(spec) if self.prior is not None else None
         theta0 = spec.pack(centered)
+        force_outlier_mask, force_inlier_mask = (
+            self.outlier_policy.manual_masks(block)
+            if self.outlier_policy is not None
+            else (jnp.zeros((block.num_observations,), dtype=bool), jnp.zeros((block.num_observations,), dtype=bool))
+        )
 
         if run.device is not None:
-            theta0, predictor, block, spec = (put_arrays(x, run.device) for x in (theta0, predictor, block, spec))
+            theta0, predictor, block, spec, force_outlier_mask, force_inlier_mask = (
+                put_arrays(x, run.device)
+                for x in (theta0, predictor, block, spec, force_outlier_mask, force_inlier_mask)
+            )
             if bound_prior is not None:
                 bound_prior = put_arrays(bound_prior, run.device)
 
         solution = run.method.solve(
             theta0, predictor, block, spec,
-            outlier_policy=run.outlier_policy, bound_prior=bound_prior, verbose=run.verbose,
-        )
-        force_outlier_mask, force_inlier_mask = (
-            run.outlier_policy.manual_masks(block)
-            if run.outlier_policy is not None
-            else (jnp.zeros((block.num_observations,), dtype=bool), jnp.zeros((block.num_observations,), dtype=bool))
+            outlier_policy=self.outlier_policy, bound_prior=bound_prior, verbose=run.verbose,
         )
         residuals = ResidualTable(
             observations=observations,
@@ -286,7 +287,7 @@ class OrbitEstimator(eqx.Module):
             optical_rates=solution.optical_rates,
         )
         return OrbitFit(
-            estimator=self._copy_for_fit(run.outlier_policy),
+            estimator=self,
             observations=observations,
             spec=spec,
             solution=solution,
@@ -335,8 +336,6 @@ class OrbitEstimator(eqx.Module):
         observations: ObservationData,
         initial_orbit: Orbit | None = None,
         *,
-        force_outliers: int | Iterable[int] | None = None,
-        force_inliers: int | Iterable[int] | None = None,
         method: LevenbergMarquardt | None = None,
         stages: Sequence[float] | None = None,
         epoch: Time | TDBView | EpochStrategy = "keep",
@@ -345,6 +344,9 @@ class OrbitEstimator(eqx.Module):
         iod_arc_days: float = 1.0,
         iod_max_candidates: int = 10,
         iod_initial_rho: tuple[float, float] = (1.0, 1.0),
+        iod_max_iters: int = 30,
+        iod_tol: float = 1e-10,
+        iod_seed: int = DEFAULT_IOD_SEED,
     ) -> OrbitFit:
         """Fit an orbit to ``observations`` via direct DC or automatic IOD plus staged DC.
 
@@ -355,10 +357,6 @@ class OrbitEstimator(eqx.Module):
         initial_orbit : State or KepElement, optional
             Initial orbit for differential correction. If ``None``, runs
             Double-r IOD automatically followed by staged arc expansion.
-        force_outliers : int or iterable of int, optional
-            Observation ``indices`` forced out of the fit (``force_outlier``).
-        force_inliers : int or iterable of int, optional
-            Observation ``indices`` forced to remain in the fit (``force_inlier``).
         method : LevenbergMarquardt, optional
             Nonlinear least-squares solver configuration. Defaults to
             ``LevenbergMarquardt()``.
@@ -386,6 +384,12 @@ class OrbitEstimator(eqx.Module):
         iod_initial_rho : tuple[float, float], default=(1.0, 1.0)
             Initial topocentric distance guess pair ``(rho1, rho3)`` in au
             used if ``initial_orbit is None``.
+        iod_max_iters : int, default=30
+            Maximum Double-r iteration count per triplet if ``initial_orbit is None``.
+        iod_tol : float, default=1e-10
+            Double-r convergence tolerance if ``initial_orbit is None``.
+        iod_seed : int, default=116
+            Random seed for reproducible IOD triplet sampling if ``initial_orbit is None``.
 
         Returns
         -------
@@ -394,88 +398,36 @@ class OrbitEstimator(eqx.Module):
         """
         sun, earth = self._resolve_ephemeris_bodies()
         run = _FitRun(
-            self._effective_outlier_policy(force_outliers=force_outliers, force_inliers=force_inliers),
             method if method is not None else LevenbergMarquardt(),
             epoch, verbose, device, sun, earth,
         )
         if initial_orbit is None:
             iod_obs = (
-                observations.drop(run.outlier_policy.force_outliers)
-                if (run.outlier_policy is not None and run.outlier_policy.force_outliers)
+                observations.drop(self.outlier_policy.force_outliers)
+                if (self.outlier_policy is not None and self.outlier_policy.force_outliers)
                 else observations
             )
-            iod_res = self.iod(iod_obs, arc_days=iod_arc_days, max_candidates=iod_max_candidates, initial_rho=iod_initial_rho)
+            iod_res = self.iod(
+                iod_obs,
+                arc_days=iod_arc_days,
+                max_candidates=iod_max_candidates,
+                initial_rho=iod_initial_rho,
+                max_iters=iod_max_iters,
+                tol=iod_tol,
+                seed=iod_seed,
+            )
             spans = tuple(float(s) for s in (_DEFAULT_STAGES if stages is None else stages))
             return self._fit_staged(observations, iod_res.orbit, spans, run, iod_result=iod_res)
         if stages is not None:
             return self._fit_staged(observations, initial_orbit, tuple(float(s) for s in stages), run)
         return self._fit_single_stage(observations, initial_orbit, run)
 
-    def evaluate(
-        self,
-        observations: ObservationData,
-        orbit: Orbit | OrbitFit,
-        *,
-        force_outliers: int | Iterable[int] | None = None,
-    ) -> ResidualTable:
-        """Evaluate out-of-sample residuals and Carpino ``chi2`` without refitting.
-
-        Parameters
-        ----------
-        observations : ObservationData
-            Observation data on which residuals are computed.
-        orbit : State or KepElement or OrbitFit
-            Fixed orbit or fitted solution (passing an ``OrbitFit`` propagates
-            parameter covariance into exact out-of-sample Carpino ``chi2``).
-        force_outliers : int or iterable of int, optional
-            Observation ``indices`` marked ``force_outlier`` in the output table.
-
-        Returns
-        -------
-        ResidualTable
-            Per-observation residuals, whitened residuals, and ``chi2`` values.
-        """
-        sun, earth = self._resolve_ephemeris_bodies()
-        block = ObservationBlock.from_weights(observations, self.weight_policy.weights(observations))
-        predictor = ObservationPredictor.build(
-            observations, debias_policy=self.debias_policy, integrator=self.integrator, sun=sun, earth=earth,
-        )
-
-        if isinstance(orbit, OrbitFit):
-            jac, res, rates = predictor.jacobian_and_residuals(orbit.solution.parameters, orbit.spec)
-            whitened_r, whitened_j, _ = block.whiten(res, jac, optical_rates=rates)
-            chi2 = CarpinoOutlierPolicy.compute_chi2(
-                block, whitened_r, whitened_j, orbit.covariance, jnp.zeros((block.num_observations,), dtype=bool),
-            )
-        else:
-            spec = ParameterSpec(self.orbit_representation, orbit.tdb, self.force_model, self.photocenter, sun=sun, earth=earth)
-            res, rates = predictor.residuals_and_rates(spec.pack(orbit), spec, include_optical_rates=True)
-            whitened_r, _, _ = block.whiten(res, optical_rates=rates)
-            chi2 = jnp.where(block.valid_mask, jnp.sum(whitened_r * whitened_r, axis=-1), jnp.nan)
-
-        force_outlier_mask = (
-            block.mask_from_indices(force_outliers)
-            if force_outliers is not None
-            else jnp.zeros((block.num_observations,), dtype=bool)
-        )
-        return ResidualTable(
-            observations=observations,
-            block=block,
-            residuals=res,
-            whitened_residuals=whitened_r,
-            chi2=chi2,
-            inlier_mask=(~force_outlier_mask) & block.valid_mask,
-            force_outlier_mask=force_outlier_mask,
-            force_inlier_mask=jnp.zeros((block.num_observations,), dtype=bool),
-            optical_rates=rates,
-        )
-
     def posterior(
         self,
         observations: ObservationData,
         epoch: Time | TDBView,
         *,
-        force_outliers: int | Iterable[int] | None = None,
+        inlier_mask: Bool[Array, "N"] | None = None,
         reference: Orbit | OrbitFit | None = None,
         whitened: bool = False,
         freeze_time_weights_at: Orbit | OrbitFit | None = None,
@@ -488,8 +440,10 @@ class OrbitEstimator(eqx.Module):
             Observation data entering the log-likelihood.
         epoch : Time or TDBView
             Reference epoch of the posterior parameter vector.
-        force_outliers : int or iterable of int, optional
-            Observation ``indices`` omitted from the log-likelihood as ``force_outlier``.
+        inlier_mask : Array of bool, optional
+            Optional block-aligned boolean mask selecting active observations.
+            Defaults to the initial inlier mask from ``self.outlier_policy``
+            (or ``block.valid_mask`` if ``outlier_policy`` is ``None``).
         reference : State or KepElement or OrbitFit, optional
             Reference solution defining the expansion point (and covariance
             for ``whitened=True``).
@@ -503,18 +457,25 @@ class OrbitEstimator(eqx.Module):
         Returns
         -------
         OrbitPosterior
-            Differentiable log-posterior object compatible with JAX samplers.
+            Differentiable log-posterior compatible with JAX samplers.
         """
         sun, earth = self._resolve_ephemeris_bodies()
         epoch_tdb = _as_tdb_view(epoch, "epoch")
-        block = ObservationBlock.from_weights(observations, self.weight_policy.weights(observations))
+        block, predictor = self._build_inputs(observations, sun=sun, earth=earth)
         spec = ParameterSpec(self.orbit_representation, epoch_tdb, self.force_model, self.photocenter, sun=sun, earth=earth)
-        predictor = ObservationPredictor.build(
-            observations, debias_policy=self.debias_policy, integrator=self.integrator, sun=sun, earth=earth,
-        )
         bound_prior = self.prior.bind(spec) if self.prior is not None else None
-        effective_outlier = self._effective_outlier_policy(force_outliers=force_outliers)
-        inlier_mask = effective_outlier.initial_inlier_mask(block) if effective_outlier is not None else block.valid_mask
+        if inlier_mask is not None:
+            resolved_inlier_mask = jnp.asarray(inlier_mask, dtype=bool)
+            if resolved_inlier_mask.shape != (block.num_observations,):
+                raise ValueError(
+                    f"`inlier_mask` must have shape {(block.num_observations,)}, got {resolved_inlier_mask.shape}."
+                )
+        else:
+            resolved_inlier_mask = (
+                self.outlier_policy.initial_inlier_mask(block)
+                if self.outlier_policy is not None
+                else block.valid_mask
+            )
 
         transform = jnp.eye(spec.num_parameters, dtype=jnp.float64)
         if isinstance(reference, OrbitFit):
@@ -549,7 +510,7 @@ class OrbitEstimator(eqx.Module):
             predictor=predictor,
             block=block,
             spec=spec,
-            inlier_mask=inlier_mask,
+            inlier_mask=resolved_inlier_mask,
             bound_prior=bound_prior,
             reference_parameters=ref_params,
             transform_matrix=transform,

@@ -41,9 +41,9 @@ def test_planetary_radar_end_to_end_workflows(default_ephemeris):
         earth=earth,
     )
 
-    # 1. Optical-only fit on full bundle via force_outliers=radar_ids: radar still gets O-C & Carpino chi2!
+    # 1. Optical-only fit on full bundle via OutlierPolicy.force_outlier: radar still gets O-C & Carpino chi2!
     radar_ids = data.radar.indices
-    fit_opt = est.fit(data, perturbed_orbit, force_outliers=radar_ids)
+    fit_opt = est.replace(outlier_policy=est.outlier_policy.force_outlier(radar_ids)).fit(data, perturbed_orbit)
     assert fit_opt.converged
     assert isinstance(fit_opt.residuals, ObservationTable)
     radar_res = fit_opt.residuals.select(kind="radar")
@@ -54,8 +54,9 @@ def test_planetary_radar_end_to_end_workflows(default_ephemeris):
     assert fit_opt.force_inliers == frozenset()
     assert np.all(np.isfinite(radar_res.to_dataframe()["chi2"].to_numpy()))
 
-    # 2. Mutate InteractiveWeightPolicy after fit_opt -> fit_opt snapshot must stay isolated!
-    wp.set_manual_radar(int(radar_ids[0]), unc=999.0)
+    # 2. InteractiveWeightPolicy is immutable: derived overrides never alter wp or fit_opt!
+    wp_modified = wp.with_manual_radar(int(radar_ids[0]), unc=999.0)
+    assert float(wp_modified.weights(data).radar_uncertainties[0]) == 999.0
     assert float(fit_opt.estimator.weight_policy.weights(data).radar_uncertainties[0]) == 1.0
 
     # 3. Full optical+radar fit with immutable CarpinoOutlierPolicy protecting radar
@@ -137,10 +138,11 @@ def test_planetary_radar_end_to_end_workflows(default_ephemeris):
     df_eval = cmp.evaluate(data)
     assert list(df_eval["label"]) == ["opt_only", "opt+radar", "+A2"]
     assert set(["normalized_rms", "optical_rms_arcsec", "delay_rms_us", "doppler_rms_hz", "max_chi2"]).issubset(df_eval.columns)
+    assert "num_force_outliers" not in df_eval.columns
     assert np.all(np.isfinite(df_eval["max_chi2"].to_numpy()))
-    df_res_ext = cmp.residuals(data, force_outliers=[0])
+    df_res_ext = cmp.residuals(data)
     assert len(df_res_ext) == len(data)
-    assert df_res_ext.loc[df_res_ext["index"] == 0, "status[opt_only]"].iloc[0] == "force_outlier"
+    assert df_res_ext.loc[df_res_ext["index"] == 0, "status[opt_only]"].iloc[0] == "auto_inlier"
 
     t_pred = Time.from_ut_jd(np.array([2460105.5, 2460106.5]), np.zeros(2))
     t_ev_start = Time.from_tdb_jd(2460100.5, 0.0).tdb()
@@ -255,8 +257,6 @@ def test_planetary_radar_end_to_end_workflows(default_ephemeris):
     # Validation error paths on OrbitComparison and EphemerisComparison
     import pytest as _pytest
     with _pytest.raises(ValueError):
-        cmp.residuals(force_outliers=[0])
-    with _pytest.raises(ValueError):
         cmp.ephemeris_generator(t_ev_end, t_ev_start)
     with _pytest.raises(ValueError):
         cmp.ephemeris_generator(t_ev_start, t_ev_start)
@@ -306,12 +306,14 @@ def test_planetary_radar_end_to_end_workflows(default_ephemeris):
     df_all = fit_all.residuals.to_dataframe(sort_by="index")
     assert list(fit_all.residuals.statuses) == list(df_all["status"])
     # - InteractiveWeightPolicy accepts np.int64 scalar & never truncates "MANUAL" source label
-    wp2 = InteractiveWeightPolicy(ADESWeightPolicy())
-    wp2.set_manual_radar(data.radar.indices[0], unc=2.5)
+    wp2 = InteractiveWeightPolicy(ADESWeightPolicy()).with_manual_radar(data.radar.indices[0], unc=2.5)
     wr2 = wp2.weights(data)
     assert wr2.radar_sources[0] == "MANUAL"
-    # - fit.refit() preserves warm start and applies one-shot overrides cleanly
-    fit_refit = fit_all.refit(force_outliers=[0], epoch="weighted_mean")
+    # - fit.refit() preserves warm start and applies outlier_policy override cleanly
+    fit_refit = fit_all.refit(
+        outlier_policy=fit_all.estimator.outlier_policy.force_outlier([0]),
+        epoch="weighted_mean",
+    )
     assert fit_refit.converged
     assert 0 in fit_refit.force_outliers
     assert set(fit_refit.residuals.select(0).statuses) == {"force_outlier"}
@@ -336,7 +338,7 @@ def test_planetary_radar_end_to_end_workflows(default_ephemeris):
         indices=data.optical.indices,
     )
     bad_data = ObservationData(data.name, bad_opt, data.radar)
-    fit_inv = est_clean.fit(bad_data, fit_all.orbit, force_inliers=[0])
+    fit_inv = est_clean.replace(outlier_policy=est_clean.outlier_policy.force_inlier([0])).fit(bad_data, fit_all.orbit)
     assert set(fit_inv.residuals.select(0).statuses) == {"invalid"}
     assert len(fit_inv.residuals.invalid) == 1
     inv_row = fit_inv.residuals.invalid.to_dataframe().iloc[0]
@@ -358,7 +360,15 @@ def test_automatic_iod_plus_staged_dc(default_ephemeris):
         sun=sun,
         earth=earth,
     )
-    fit = est.fit(data, stages=(20.0, float("inf")), iod_arc_days=20.0, iod_max_candidates=8)
+    fit = est.fit(
+        data,
+        stages=(20.0, float("inf")),
+        iod_arc_days=20.0,
+        iod_max_candidates=8,
+        iod_max_iters=30,
+        iod_tol=1e-10,
+        iod_seed=116,
+    )
     assert fit.iod_result is not None
     assert fit.converged
     assert fit.normalized_rms < 1e-2

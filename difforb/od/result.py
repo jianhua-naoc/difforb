@@ -30,7 +30,7 @@ from difforb.od.block import ObservationBlock
 from difforb.od.initial_orbit import IODResult
 from difforb.od.lm import EventCallback, LMHistory, LMSolution, LevenbergMarquardt
 from difforb.od.params import ParameterSpec
-from difforb.od.policies import BoundGaussianPrior, GaussianPrior
+from difforb.od.policies import BoundGaussianPrior, CarpinoOutlierPolicy, GaussianPrior
 from difforb.od.predict import ObservationPredictor
 from difforb.report.text import build_repr, format_count, format_float_array
 
@@ -644,7 +644,7 @@ class OrbitFit(eqx.Module):
         Initial orbit determination result if automatic IOD was invoked.
     """
 
-    estimator: OrbitEstimator
+    estimator: OrbitEstimator = eqx.field(static=True)
     observations: ObservationData = eqx.field(static=True)
     spec: ParameterSpec
     solution: LMSolution
@@ -878,42 +878,51 @@ class OrbitFit(eqx.Module):
         return self.estimator.posterior(
             self.observations,
             self.spec.epoch,
-            force_outliers=self.residuals.outliers.indices,
+            inlier_mask=self.residuals.inlier_mask,
             reference=self,
             whitened=whitened,
             freeze_time_weights_at=self if freeze_time_weights else None,
         )
 
-    def evaluate(
-        self,
-        observations: ObservationData,
-        *,
-        force_outliers: int | Iterable[int] | None = None,
-    ) -> ResidualTable:
+    def evaluate(self, observations: ObservationData) -> ResidualTable:
         """Evaluate out-of-sample residuals and Carpino ``chi2`` on another dataset.
 
         Parameters
         ----------
         observations : ObservationData
             Observation dataset on which residuals are computed.
-        force_outliers : int or iterable of int, optional
-            Observation ``indices`` marked ``force_outlier`` in the returned
-            table.
 
         Returns
         -------
         ResidualTable
             Per-observation residuals, whitened residuals, and Carpino ``chi2``.
         """
-        return self.estimator.evaluate(observations, self, force_outliers=force_outliers)
+        block, predictor = self.estimator._build_inputs(
+            observations, sun=self.spec.sun, earth=self.spec.earth,
+        )
+        jac, res, rates = predictor.jacobian_and_residuals(self.solution.parameters, self.spec)
+        whitened_r, whitened_j, _ = block.whiten(res, jac, optical_rates=rates)
+        zeros = jnp.zeros((block.num_observations,), dtype=bool)
+        chi2 = CarpinoOutlierPolicy.compute_chi2(
+            block, whitened_r, whitened_j, self.covariance, zeros,
+        )
+        return ResidualTable(
+            observations=observations,
+            block=block,
+            residuals=res,
+            whitened_residuals=whitened_r,
+            chi2=chi2,
+            inlier_mask=block.valid_mask,
+            force_outlier_mask=zeros,
+            force_inlier_mask=zeros,
+            optical_rates=rates,
+        )
 
     def refit(
         self,
         *,
         observations: ObservationData | None = None,
         initial_orbit: Orbit | None = None,
-        force_outliers: int | Iterable[int] | None = None,
-        force_inliers: int | Iterable[int] | None = None,
         method: LevenbergMarquardt | None = None,
         epoch: Time | TDBView | EpochStrategy = "keep",
         verbose: bool | EventCallback = False,
@@ -932,10 +941,6 @@ class OrbitFit(eqx.Module):
             Replacement observation data. Defaults to ``self.observations``.
         initial_orbit : State or KepElement, optional
             Replacement initial orbit. Defaults to ``self.orbit``.
-        force_outliers : int or iterable of int, optional
-            Additional observation ``indices`` forced out of the fit.
-        force_inliers : int or iterable of int, optional
-            Additional observation ``indices`` forced to remain in the fit.
         method : LevenbergMarquardt, optional
             Optional nonlinear least-squares solver override.
         epoch : Time or TDBView or {"keep", "arc_midpoint", "weighted_mean"}, default="keep"
@@ -946,7 +951,8 @@ class OrbitFit(eqx.Module):
             Optional JAX device for solver execution.
         **estimator_changes
             Field overrides applied to ``self.estimator`` (e.g.,
-            ``force_model=...``, ``debias_policy=...``, ``prior=...``).
+            ``force_model=...``, ``debias_policy=...``, ``outlier_policy=...``,
+            ``prior=...``).
 
         Returns
         -------
@@ -963,8 +969,6 @@ class OrbitFit(eqx.Module):
         return updated_est.fit(
             observations if observations is not None else self.observations,
             initial_orbit if initial_orbit is not None else self.orbit,
-            force_outliers=force_outliers,
-            force_inliers=force_inliers,
             method=method,
             epoch=epoch,
             verbose=verbose,

@@ -64,10 +64,10 @@ print(pre_comparison.evaluate(obs_2024).to_string(index=False))
 Pre-2024 free Yarkovsky A2:  -2.694e-13 +/- 1.374e-12 au/d^2
 Pre-2024 prior Yarkovsky A2: -1.419e-15 +/- 9.974e-14 au/d^2
 
-         label  num_observations  num_inliers  num_force_outliers  num_invalid  normalized_rms  optical_rms_arcsec  delay_rms_us  doppler_rms_hz  max_chi2
-      pre_grav               255          255                   0            0      179.533002           18.841942    693.443517       36.484637 20.937396
- pre_yark_free               255          255                   0            0      632.651716           69.210740   2484.919935      130.546734  1.039744
-pre_yark_prior               255          255                   0            0      175.261348           18.379511    676.776365       35.605193  1.224581
+         label  num_observations  num_inliers  num_invalid  normalized_rms  optical_rms_arcsec  delay_rms_us  doppler_rms_hz  max_chi2
+      pre_grav               255          255            0      179.533002           18.841942    693.443517       36.484637 20.937396
+ pre_yark_free               255          255            0      632.651716           69.210740   2484.919935      130.546734  1.039744
+pre_yark_prior               255          255            0      175.261348           18.379511    676.776365       35.605193  1.224581
 ```
 
 Without a prior, the 2006 to 2014 fit gives $A_2 = -2.69 \pm 13.74 \times 10^{-13}\,\mathrm{au}\,\mathrm{day}^{-2}$
@@ -151,7 +151,7 @@ with any configured `GaussianPrior` and supports reverse-mode `jax.grad`.
 | `posterior.z0` | Starting coordinate vector (zeros for `whitened=True`, fitted parameters otherwise). |
 | `posterior.log_prob(z)` | Unnormalized log-posterior ($\log p_{\mathrm{like}} + \log p_{\mathrm{prior}}$), differentiable with `jax.grad`. |
 | `posterior.to_parameters(z)` | Maps local coordinate vector `z` back to physical parameters. |
-| `posterior.unpack(z)` | Unpacks a single sample or batch of samples into `(SmallBody, ForceModel)`. |
+| `posterior.unpack(z_samples)` | Unpacks a single sample or batch of samples into `(SmallBody, ForceModel)`. |
 
 ```python
 import jax

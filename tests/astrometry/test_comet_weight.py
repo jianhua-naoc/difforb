@@ -47,14 +47,16 @@ def test_density_keeps_same_tracklet_across_midnight(date, next_date):
 
 def test_interactive_ades_override_preserves_default_density_for_other_rows():
     obs = records_to_observations([optical_record(f"2025-01-01T01:{i:02d}:00", trkid="shared") for i in range(8)])
-    baseline = CometWeightPolicy(); ades = ADESWeightPolicy()
-    policy = InteractiveWeightPolicy(baseline, [ades]); policy.select_scheme([2], ades)
+    base = InteractiveWeightPolicy(CometWeightPolicy())
+    policy = base.with_policy([2], ADESWeightPolicy())
     result = policy.weights(obs)
     np.testing.assert_allclose(arcsec(result)[[0, 1, 3, 4, 5, 6, 7]], np.sqrt(2), rtol=0, atol=1e-12)
     np.testing.assert_allclose(arcsec(result)[2], .5, rtol=0, atol=1e-12)
     assert result.optical_sources[2] == "ADES"
-    policy.restore_default_policy([2])
-    np.testing.assert_allclose(arcsec(policy.weights(obs)), np.sqrt(2), rtol=0, atol=1e-12)
+    # Base policy stays immutable
+    np.testing.assert_allclose(arcsec(base.weights(obs)), np.sqrt(2), rtol=0, atol=1e-12)
+    restored = policy.restore([2])
+    np.testing.assert_allclose(arcsec(restored.weights(obs)), np.sqrt(2), rtol=0, atol=1e-12)
 
 
 def test_empty_optical_bundle_and_radar_passthrough():

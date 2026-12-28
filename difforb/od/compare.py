@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 
 import numpy as np
 import pandas as pd
@@ -115,12 +115,7 @@ class OrbitComparison(Mapping[str, OrbitFit]):
             records.append(row)
         return pd.DataFrame(records)
 
-    def evaluate(
-        self,
-        observations: ObservationData,
-        *,
-        force_outliers: int | Iterable[int] | None = None,
-    ) -> pd.DataFrame:
+    def evaluate(self, observations: ObservationData) -> pd.DataFrame:
         """Evaluate every solution on an external observation dataset.
 
         Calls :meth:`OrbitFit.evaluate` on each compared fit and summarizes
@@ -131,9 +126,6 @@ class OrbitComparison(Mapping[str, OrbitFit]):
         observations : ObservationData
             Observation dataset on which residuals and out-of-sample Carpino
             ``chi2`` values are computed.
-        force_outliers : int or iterable of int, optional
-            Observation ``indices`` marked ``force_outlier`` when scoring each
-            solution.
 
         Returns
         -------
@@ -143,7 +135,7 @@ class OrbitComparison(Mapping[str, OrbitFit]):
         """
         records = []
         for label, fit in self._fits.items():
-            res = fit.evaluate(observations, force_outliers=force_outliers)
+            res = fit.evaluate(observations)
             m = res.summary_metrics()
             chi2_vals = np.asarray(res.inliers.chi2, dtype=float)
             finite_chi2 = chi2_vals[np.isfinite(chi2_vals)]
@@ -152,7 +144,6 @@ class OrbitComparison(Mapping[str, OrbitFit]):
                 "label": label,
                 "num_observations": m["num_observations"],
                 "num_inliers": m["num_inliers"],
-                "num_force_outliers": m["num_force_outliers"],
                 "num_invalid": m["num_invalid"],
                 "normalized_rms": m["normalized_rms"],
                 "optical_rms_arcsec": m["optical_rms_arcsec"],
@@ -162,12 +153,7 @@ class OrbitComparison(Mapping[str, OrbitFit]):
             })
         return pd.DataFrame(records)
 
-    def residuals(
-        self,
-        observations: ObservationData | None = None,
-        *,
-        force_outliers: int | Iterable[int] | None = None,
-    ) -> pd.DataFrame:
+    def residuals(self, observations: ObservationData | None = None) -> pd.DataFrame:
         """Return side-by-side observation residuals and ``chi2`` aligned by ``index``.
 
         Parameters
@@ -177,10 +163,6 @@ class OrbitComparison(Mapping[str, OrbitFit]):
             If provided, evaluates every solution on ``observations`` via
             :meth:`OrbitFit.evaluate` and aligns the out-of-sample residuals
             side by side.
-        force_outliers : int or iterable of int, optional
-            Observation ``indices`` marked ``force_outlier`` when evaluating
-            an external ``observations`` dataset. Only valid when
-            ``observations`` is provided.
 
         Returns
         -------
@@ -189,19 +171,12 @@ class OrbitComparison(Mapping[str, OrbitFit]):
             shared metadata columns and per-solution ``status``, residual, and
             ``chi2`` columns suffixed by ``[<label>]``.
         """
-        if observations is None and force_outliers is not None:
-            raise ValueError("`force_outliers` can only be specified when `observations` is provided.")
-
         meta_cols = ["t_iso", "observatory", "obs_type", "radar_unit"]
         meta_table: pd.DataFrame | None = None
         per_fit: list[pd.DataFrame] = []
 
         for label, fit in self._fits.items():
-            res = (
-                fit.residuals
-                if observations is None
-                else fit.evaluate(observations, force_outliers=force_outliers)
-            )
+            res = fit.residuals if observations is None else fit.evaluate(observations)
             df = res.to_dataframe(sort_by="index")
             if "radar_unit" not in df.columns:
                 df["radar_unit"] = pd.Series([None] * len(df), index=df.index, dtype=object)

@@ -27,7 +27,6 @@ All parameters of `fit.refit(...)` are keyword-only:
 | --- | --- | --- |
 | `observations` | `None` (`fit.observations`) | Replacement `ObservationData` subset or updated dataset. |
 | `initial_orbit` | `None` (`fit.orbit`) | Optional replacement initial `State` or `KepElement`. |
-| `force_outliers`, `force_inliers` | `None` | Single-fit `indices` overrides combined with `outlier_policy`. |
 | `method` | `None` | Optional `LevenbergMarquardt` solver override. |
 | `epoch` | `"keep"` | Target reference epoch (`"keep"`, `"arc_midpoint"`, `"weighted_mean"`, or explicit `Time` / `TDBView`). |
 | `verbose`, `device` | `False`, `None` | Logging control and optional JAX device placement. |
@@ -86,8 +85,8 @@ state differences at one common epoch, out-of-sample residual statistics, and ep
 | Method | Key parameters | Role |
 | --- | --- | --- |
 | `report()` / `to_dataframe()` | *(none)* | Summary table of fit quality, state shifts ($\Delta r$ in km, $\Delta v$ in $\mathrm{mm}\,\mathrm{s}^{-1}$) relative to `reference` at `epoch`, and fitted extra parameters with $1\sigma$ uncertainties. |
-| `evaluate(...)` | `observations`, `*, force_outliers=None` | Evaluate every solution on an external `ObservationData` dataset (1 summary entry for each label with counts, RMS metrics, and `max_chi2`). |
-| `residuals(...)` | `observations=None`, `*, force_outliers=None` | Per-observation residuals and `chi2` aligned by `index` for in-sample fits (default) or an external `observations` dataset. |
+| `evaluate(...)` | `observations` | Evaluate every solution on an external `ObservationData` dataset (1 summary entry for each label with counts, RMS metrics, and `max_chi2`). |
+| `residuals(...)` | `observations=None` | Per-observation residuals and `chi2` aligned by `index` for in-sample fits (default) or an external `observations` dataset. |
 | `ephemeris_generator(...)` | `t_start`, `t_end`, `*, integrator=None` | Propagate every solution once over `[t_start, t_end]` for comparing ephemerides and orbital events without re-integrating between queries. |
 
 Below we compare all 4 full-arc solutions at the 2026 June 9 epoch with `"yarkovsky"` as the reference:
@@ -296,10 +295,10 @@ print(res_2024[res_2024["obs_type"] == "radar"][rad_cols].head(4).to_string(inde
 
 ```text title="Output"
 Out-of-sample summary on the 2024 apparition (255 observations):
-        label  num_observations  num_inliers  num_force_outliers  num_invalid  normalized_rms  optical_rms_arcsec  delay_rms_us  doppler_rms_hz  max_chi2
-     pre_grav               255          255                   0            0      179.533002           18.841942    693.443517       36.484637 20.937396
-pre_yark_free               255          255                   0            0      632.651716           69.210740   2484.919935      130.546734  1.039744
- pre_opt_only               255          255                   0            0      554.067701           57.334436   2089.105990      106.985512 11.720897
+        label  num_observations  num_inliers  num_invalid  normalized_rms  optical_rms_arcsec  delay_rms_us  doppler_rms_hz  max_chi2
+     pre_grav               255          255            0      179.533002           18.841942    693.443517       36.484637 20.937396
+pre_yark_free               255          255            0      632.651716           69.210740   2484.919935      130.546734  1.039744
+ pre_opt_only               255          255            0      554.067701           57.334436   2089.105990      106.985512 11.720897
 
 Per-observation 2024 radar residuals (first 4):
  index observatory radar_unit  residual_radar[pre_grav]  chi2[pre_grav]  residual_radar[pre_yark_free]  chi2[pre_yark_free]  residual_radar[pre_opt_only]  chi2[pre_opt_only]

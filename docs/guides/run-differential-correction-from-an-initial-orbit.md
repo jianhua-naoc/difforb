@@ -96,7 +96,6 @@ determination (see [Initial Orbit Determination](solve-initial-orbit-from-optica
 | --- | --- | --- |
 | `observations` | *(required)* | `ObservationData` containing the optical and radar observation data used in the fit. |
 | `initial_orbit` | `None` | Initial `State` or `KepElement`. If omitted, `fit(...)` runs IOD and staged expansion automatically. |
-| `force_outliers`, `force_inliers` *(keyword-only)* | `None` | Single-fit `indices` overrides combined with `outlier_policy`. |
 | `method` *(keyword-only)* | `None` (`LevenbergMarquardt()`) | Solver settings for Levenberg-Marquardt differential correction. |
 | `stages` *(keyword-only)* | `None` | Optional sequence of arc spans in days for staged arc expansion. |
 | `epoch` *(keyword-only)* | `"keep"` | Target reference epoch: `"keep"`, `"arc_midpoint"`, `"weighted_mean"`, or an explicit `Time` / `TDBView`. |
@@ -181,6 +180,9 @@ passing finer intermediate spans through `stages` keeps each differential-correc
 | `iod_arc_days` *(keyword-only)* | `1.0` | Width of the short optical sampling window in days for automatic Double-r IOD. |
 | `iod_max_candidates` *(keyword-only)* | `10` | Number of candidate triplets evaluated during automatic IOD. |
 | `iod_initial_rho` *(keyword-only)* | `(1.0, 1.0)` | Initial topocentric distance guesses $(\rho_1, \rho_3)$ in au for automatic IOD. |
+| `iod_max_iters` *(keyword-only)* | `30` | Maximum Double-r iteration count per triplet during automatic IOD. |
+| `iod_tol` *(keyword-only)* | `1e-10` | Double-r convergence tolerance during automatic IOD. |
+| `iod_seed` *(keyword-only)* | `116` | Random seed for reproducible triplet sampling during automatic IOD. |
 | `stages` *(keyword-only)* | `None` (`(60.0, 180.0, inf)` in automatic mode) | Sequence of positive arc spans in days used to expand from the initial orbit epoch to the full dataset. |
 
 Each stage selects observations within $\pm\text{span}/2$ of the current orbit epoch, fits that subset, and warm-starts
@@ -235,8 +237,8 @@ changing the physical trajectory:
     observations for radar-only datasets) to the nearest 0.5 JD.
   - Explicit `Time` or `TDBView`: propagate the initial orbit to that exact epoch before fitting.
 - **Orbit representation (`orbit_representation` on `OrbitEstimator`):** Defaults to `BCRS` Cartesian coordinates.
-  Replacing it with `KepElement` (or another `Frame` subclass) via `estimator.replace(orbit_representation=...)` fits
-  parameters and formal uncertainties directly in that representation.
+  Replacing it with `KepElement` (or another `Frame` such as `HELIO_ICRS` or `HELIO_ECLIP_J2000`) via
+  `estimator.replace(orbit_representation=...)` fits parameters and formal uncertainties directly in that representation.
 
 ```python
 from difforb.core import KepElement, Time

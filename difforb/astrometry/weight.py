@@ -8,7 +8,9 @@ Optical uncertainties are carried as two-component tangent-plane sigmas in radia
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Self
 
 import numpy as np
@@ -461,14 +463,6 @@ class WeightPolicy(ABC):
         """
         pass
 
-    def copy(self) -> Self:
-        """Return an isolated copy of this policy for immutable fit results.
-
-        Immutable policies return ``self`` without copying; mutable policies
-        override this method to copy only their mutable state.
-        """
-        return self
-
 
 class UnitWeightPolicy(WeightPolicy):
     """Abstract base class for single-source deterministic weighting policies.
@@ -489,43 +483,68 @@ class UnitWeightPolicy(WeightPolicy):
         pass
 
 
-class InteractiveWeightPolicy(WeightPolicy):
-    """Compose a default unit policy with per-observation manual and policy overrides.
+_EMPTY_SELECTIONS: Mapping[int, UnitWeightPolicy] = MappingProxyType({})
+_EMPTY_OPTICAL_MANUAL: Mapping[int, tuple[float, float, float]] = MappingProxyType({})
+_EMPTY_RADAR_MANUAL: Mapping[int, float] = MappingProxyType({})
 
-    The interactive policy starts from a default :class:`UnitWeightPolicy` result and then replaces selected observations by either manual sigmas or another registered policy. All override bookkeeping is keyed by the stable observation ``indices`` stored in the observation tables.
+
+@dataclass(frozen=True, init=False)
+class InteractiveWeightPolicy(WeightPolicy):
+    """Immutable policy composing a default unit policy with per-observation overrides.
+
+    Starts from a default :class:`UnitWeightPolicy` result and replaces selected
+    observations with either manual uncertainties or another unit policy. All
+    override methods return a new :class:`InteractiveWeightPolicy` instance and
+    are keyed by the stable observation ``indices`` stored in the observation
+    tables.
     """
+
     MANUAL_SOURCE = "MANUAL"
 
-    def __init__(self, default_policy: UnitWeightPolicy, additional_policies: list[UnitWeightPolicy] | None = None):
-        """Initialize an interactive weighting controller.
+    default_policy: UnitWeightPolicy
+    additional_policies: tuple[UnitWeightPolicy, ...] = field(default=())
+    _selections: Mapping[int, UnitWeightPolicy] = field(default=_EMPTY_SELECTIONS, repr=False)
+    _optical_manual: Mapping[int, tuple[float, float, float]] = field(default=_EMPTY_OPTICAL_MANUAL, repr=False)
+    _radar_manual: Mapping[int, float] = field(default=_EMPTY_RADAR_MANUAL, repr=False)
+
+    def __init__(
+        self,
+        default_policy: UnitWeightPolicy,
+        additional_policies: Iterable[UnitWeightPolicy] | None = None,
+        *,
+        _selections: Mapping[int, UnitWeightPolicy] = _EMPTY_SELECTIONS,
+        _optical_manual: Mapping[int, tuple[float, float, float]] = _EMPTY_OPTICAL_MANUAL,
+        _radar_manual: Mapping[int, float] = _EMPTY_RADAR_MANUAL,
+    ) -> None:
+        """Initialize an immutable interactive weighting policy.
 
         Parameters
         ----------
         default_policy : UnitWeightPolicy
-            Base policy applied to every observation before interactive overrides are merged in.
-        additional_policies : list[UnitWeightPolicy], optional
-            Extra selectable policies available for per-observation replacement.
+            Base policy applied to every observation before overrides are merged in.
+        additional_policies : iterable of UnitWeightPolicy, optional
+            Optional extra policies evaluated by :meth:`get_all_policy_results`.
         """
-        self.default_policy = default_policy
-        self.available_policies = [default_policy]
-        if additional_policies:
-            self.available_policies += additional_policies
-        # Per-observation policy overrides keyed by stable observation indices.
-        self._selections: dict[int, UnitWeightPolicy] = {}
+        if not isinstance(default_policy, UnitWeightPolicy):
+            raise TypeError(f"`default_policy` must be a UnitWeightPolicy, got {type(default_policy).__name__}.")
+        extras = tuple(additional_policies) if additional_policies is not None else ()
+        for extra in extras:
+            if not isinstance(extra, UnitWeightPolicy):
+                raise TypeError(f"Each entry in `additional_policies` must be a UnitWeightPolicy, got {type(extra).__name__}.")
+        object.__setattr__(self, "default_policy", default_policy)
+        object.__setattr__(self, "additional_policies", extras)
+        object.__setattr__(self, "_selections", MappingProxyType(dict(_selections)))
+        object.__setattr__(self, "_optical_manual", MappingProxyType(dict(_optical_manual)))
+        object.__setattr__(self, "_radar_manual", MappingProxyType(dict(_radar_manual)))
 
-        # Manual uncertainty overrides, separated by modality.
-        self._manual_index: set[int] = set()
-        self._optical_manual_dict: dict[int, tuple[float, float, float]] = {}
-        self._radar_manual_dict: dict[int, float] = {}
-
-    def copy(self) -> InteractiveWeightPolicy:
-        """Return an isolated copy preserving registered policy instances."""
-        copied = InteractiveWeightPolicy(self.default_policy, self.available_policies[1:])
-        copied._selections = dict(self._selections)
-        copied._manual_index = set(self._manual_index)
-        copied._optical_manual_dict = dict(self._optical_manual_dict)
-        copied._radar_manual_dict = dict(self._radar_manual_dict)
-        return copied
+    @property
+    def available_policies(self) -> tuple[UnitWeightPolicy, ...]:
+        """Return unique default, registered, and override policies in order."""
+        ordered: list[UnitWeightPolicy] = [self.default_policy]
+        for policy in (*self.additional_policies, *self._selections.values()):
+            if policy not in ordered:
+                ordered.append(policy)
+        return tuple(ordered)
 
     @property
     def name(self) -> str:
@@ -533,7 +552,7 @@ class InteractiveWeightPolicy(WeightPolicy):
         return "Interactive Weight"
 
     def get_all_policy_results(self, observations: ObservationData) -> dict[WeightPolicy, WeightResult]:
-        """Evaluate every registered unit policy on one observation bundle.
+        """Evaluate every available unit policy on one observation bundle.
 
         Parameters
         ----------
@@ -543,44 +562,56 @@ class InteractiveWeightPolicy(WeightPolicy):
         Returns
         -------
         dict[WeightPolicy, WeightResult]
-            Mapping from registered policy object to its resolved uncertainty bundle.
+            Mapping from policy object to its resolved uncertainty bundle.
         """
         return {policy: policy.weights(observations) for policy in self.available_policies}
 
     @staticmethod
-    def _normalize_indices(indices: int | Iterable[int]) -> list[int]:
-        """Convert scalar or iterable index input to a Python integer list."""
-        return list(normalize_index_tuple("indices", indices))
+    def _normalize_indices(indices: int | Iterable[int]) -> tuple[int, ...]:
+        """Convert scalar or iterable index input to a tuple of Python integers."""
+        return normalize_index_tuple("indices", indices)
 
-    def select_scheme(self, indices: int | Iterable[int], policy: UnitWeightPolicy):
-        """Assign a registered policy to specific observations.
+    def with_policy(self, indices: int | Iterable[int], policy: UnitWeightPolicy) -> Self:
+        """Return a new policy assigning ``policy`` to specific observations.
 
         Parameters
         ----------
         indices : int or iterable of int
             Stable observation indices to override.
         policy : UnitWeightPolicy
-            Registered policy whose uncertainties should replace the default result on those observations.
+            Unit weighting policy whose uncertainties should replace the default
+            result on those observations.
 
-        Raises
-        ------
-        ValueError
-            Raised when ``policy`` has not been registered in ``available_policies``.
+        Returns
+        -------
+        Self
+            Updated immutable weighting policy.
         """
-        if policy not in self.available_policies:
-            raise ValueError(f"Policy {policy.name} is not registered in available_policies.")
+        if not isinstance(policy, UnitWeightPolicy):
+            raise TypeError(f"`policy` must be a UnitWeightPolicy, got {type(policy).__name__}.")
+        selections = dict(self._selections)
+        optical_manual = dict(self._optical_manual)
+        radar_manual = dict(self._radar_manual)
         for idx in self._normalize_indices(indices):
-            self._selections[idx] = policy
-            self._manual_index.discard(idx)
+            selections[idx] = policy
+            optical_manual.pop(idx, None)
+            radar_manual.pop(idx, None)
+        return self.__class__(
+            self.default_policy,
+            self.additional_policies,
+            _selections=selections,
+            _optical_manual=optical_manual,
+            _radar_manual=radar_manual,
+        )
 
-    def set_manual_optical(
-            self,
-            indices: int | Iterable[int],
-            ra_unc: float,
-            dec_unc: float,
-            correlation: float = 0.0,
-    ):
-        """Set manual optical sigmas for specific observations.
+    def with_manual_optical(
+        self,
+        indices: int | Iterable[int],
+        ra_unc: float,
+        dec_unc: float,
+        correlation: float = 0.0,
+    ) -> Self:
+        """Return a new policy setting manual optical sigmas for specific observations.
 
         Parameters
         ----------
@@ -592,14 +623,29 @@ class InteractiveWeightPolicy(WeightPolicy):
             Declination sigma in radians.
         correlation : float, default=0.0
             Correlation coefficient for the two tangent-plane components.
-        """
-        for idx in self._normalize_indices(indices):
-            self._selections.pop(idx, None)
-            self._manual_index.add(idx)
-            self._optical_manual_dict[idx] = (ra_unc, dec_unc, correlation)
 
-    def set_manual_radar(self, indices: int | Iterable[int], unc: float):
-        """Set manual radar sigmas for specific observations.
+        Returns
+        -------
+        Self
+            Updated immutable weighting policy.
+        """
+        selections = dict(self._selections)
+        optical_manual = dict(self._optical_manual)
+        radar_manual = dict(self._radar_manual)
+        for idx in self._normalize_indices(indices):
+            selections.pop(idx, None)
+            radar_manual.pop(idx, None)
+            optical_manual[idx] = (float(ra_unc), float(dec_unc), float(correlation))
+        return self.__class__(
+            self.default_policy,
+            self.additional_policies,
+            _selections=selections,
+            _optical_manual=optical_manual,
+            _radar_manual=radar_manual,
+        )
+
+    def with_manual_radar(self, indices: int | Iterable[int], unc: float) -> Self:
+        """Return a new policy setting manual radar sigmas for specific observations.
 
         Parameters
         ----------
@@ -607,31 +653,58 @@ class InteractiveWeightPolicy(WeightPolicy):
             Stable observation indices to override.
         unc : float
             Radar sigma in the native unit of the stored radar measurement.
-        """
-        for idx in self._normalize_indices(indices):
-            self._selections.pop(idx, None)
-            self._manual_index.add(idx)
-            self._radar_manual_dict[idx] = unc
 
-    def restore_default_policy(self, indices: int | Iterable[int] | None = None):
-        """Remove interactive overrides and fall back to the default policy.
+        Returns
+        -------
+        Self
+            Updated immutable weighting policy.
+        """
+        selections = dict(self._selections)
+        optical_manual = dict(self._optical_manual)
+        radar_manual = dict(self._radar_manual)
+        for idx in self._normalize_indices(indices):
+            selections.pop(idx, None)
+            optical_manual.pop(idx, None)
+            radar_manual[idx] = float(unc)
+        return self.__class__(
+            self.default_policy,
+            self.additional_policies,
+            _selections=selections,
+            _optical_manual=optical_manual,
+            _radar_manual=radar_manual,
+        )
+
+    def restore(self, indices: int | Iterable[int]) -> Self:
+        """Return a new policy removing overrides for ``indices``.
 
         Parameters
         ----------
-        indices : int or iterable of int, optional
-            Stable observation indices to reset. If omitted, every stored override is cleared.
+        indices : int or iterable of int
+            Stable observation indices to reset back to ``default_policy``.
+
+        Returns
+        -------
+        Self
+            Updated immutable weighting policy.
         """
-        if indices is not None:
-            for idx in self._normalize_indices(indices):
-                self._selections.pop(idx, None)
-                self._manual_index.discard(idx)
-                self._optical_manual_dict.pop(idx, None)
-                self._radar_manual_dict.pop(idx, None)
-        else:
-            self._selections.clear()
-            self._manual_index.clear()
-            self._optical_manual_dict.clear()
-            self._radar_manual_dict.clear()
+        selections = dict(self._selections)
+        optical_manual = dict(self._optical_manual)
+        radar_manual = dict(self._radar_manual)
+        for idx in self._normalize_indices(indices):
+            selections.pop(idx, None)
+            optical_manual.pop(idx, None)
+            radar_manual.pop(idx, None)
+        return self.__class__(
+            self.default_policy,
+            self.additional_policies,
+            _selections=selections,
+            _optical_manual=optical_manual,
+            _radar_manual=radar_manual,
+        )
+
+    def clear(self) -> Self:
+        """Return a new policy with all per-observation overrides cleared."""
+        return self.__class__(self.default_policy, self.additional_policies)
 
     def weights(self, observations: ObservationData) -> WeightResult:
         """Merge the default policy with interactive per-observation overrides.
@@ -668,15 +741,15 @@ class InteractiveWeightPolicy(WeightPolicy):
                 return
             for i, idx in enumerate(optical_obs.indices):
                 idx = int(idx.item()) if hasattr(idx, "item") else int(idx)
-                if idx in self._manual_index and idx in self._optical_manual_dict:
-                    ra_unc, dec_unc, correlation = self._optical_manual_dict[idx]
+                if idx in self._optical_manual:
+                    ra_unc, dec_unc, correlation = self._optical_manual[idx]
                     unc[i] = (ra_unc, dec_unc)
                     corr[i] = correlation
                     time_unc[i] = np.nan
                     source[i] = self.MANUAL_SOURCE
                     continue
                 selected_policy = self._selections.get(idx, None)
-                if selected_policy:
+                if selected_policy is not None:
                     selected_result = all_results[selected_policy]
                     selected_unc = selected_result.optical_uncertainties[i]
                     if not np.isnan(selected_unc).any():
@@ -690,12 +763,12 @@ class InteractiveWeightPolicy(WeightPolicy):
                 return
             for i, idx in enumerate(radar_obs.indices):
                 idx = int(idx.item()) if hasattr(idx, "item") else int(idx)
-                if idx in self._manual_index and idx in self._radar_manual_dict:
-                    unc[i] = self._radar_manual_dict[idx]
+                if idx in self._radar_manual:
+                    unc[i] = self._radar_manual[idx]
                     source[i] = self.MANUAL_SOURCE
                     continue
                 selected_policy = self._selections.get(idx, None)
-                if selected_policy:
+                if selected_policy is not None:
                     selected_result = all_results[selected_policy]
                     selected_unc = selected_result.radar_uncertainties[i]
                     if not np.isnan(selected_unc).any():
