@@ -12,7 +12,7 @@ from __future__ import annotations
 import collections
 from dataclasses import dataclass
 from functools import partial
-from typing import TYPE_CHECKING, Dict, Tuple, List, Union, Optional
+from typing import TYPE_CHECKING, Dict, Literal, Tuple, List, Union, Optional
 
 import jplephem.spk
 import numpy as np
@@ -37,15 +37,27 @@ jax.config.update("jax_enable_x64", True)
 
 J2000_JD = float(J2000)
 DAY_S_F64 = float(DAY_S)
+# Default SPK load window: 1800-01-01 00:00:00 TDB to 2200-01-01 00:00:00 TDB.
+DEFAULT_LOAD_WINDOW_START_JD = 2378496.5
+DEFAULT_LOAD_WINDOW_END_JD = 2524593.5
+_COVERAGE_ERROR_MESSAGE = (
+    "SPK evaluation error: requested TDB epoch is outside the loaded SPK coverage. "
+    "Pass a wider `load_window` or `load_window=None` when constructing `Ephemeris` "
+    "if the kernel covers a longer span."
+)
 
 
-def _normalize_load_window(load_window: Optional[Tuple[TDBView, TDBView]]) -> Optional[Tuple[float, float]]:
+def _normalize_load_window(
+    load_window: Union[Tuple[TDBView, TDBView], Literal["default"], None],
+) -> Optional[Tuple[float, float]]:
     """Build a Python-float load window in seconds relative to ``J2000``.
 
     Parameters
     ----------
-    load_window : tuple[TDBView, TDBView] or None
+    load_window : tuple[TDBView, TDBView] or "default" or None
         Inclusive kernel-load window expressed in scalar ``TDB`` epochs.
+        ``"default"`` restricts loading to ``1800-01-01`` through
+        ``2200-01-01`` ``TDB``. ``None`` loads the full kernel coverage.
 
     Returns
     -------
@@ -57,10 +69,18 @@ def _normalize_load_window(load_window: Optional[Tuple[TDBView, TDBView]]) -> Op
     TypeError
         If either window endpoint is not a ``TDBView``.
     ValueError
-        If either endpoint carries a batch shape.
+        If either endpoint carries a batch shape, or if an unknown string
+        selector is passed.
     """
     if load_window is None:
         return None
+    if isinstance(load_window, str):
+        if load_window == "default":
+            return (
+                (DEFAULT_LOAD_WINDOW_START_JD - J2000_JD) * DAY_S_F64,
+                (DEFAULT_LOAD_WINDOW_END_JD - J2000_JD) * DAY_S_F64,
+            )
+        raise ValueError(f"Unknown `load_window` selector {load_window!r}; expected 'default', None, or (start_tdb, end_tdb).")
     from difforb.core.time.timescale import TDBView
 
     start_tdb, end_tdb = load_window
@@ -534,7 +554,7 @@ class MergedSegment:
             records = seg.daf.map_array(seg.start_i, seg.end_i - 4)
 
             # Reshape raw data into records: (Number of Chunks, Data Size per Chunk)
-            records.shape = (n, rsize)
+            records = np.reshape(records, (n, rsize), copy=False)
 
             # Extract time parameters: Midpoint and Radius
             mid = records[:, 0]
@@ -553,7 +573,7 @@ class MergedSegment:
             # Raw shape: (n, component_num * deg)
             coefficients = records[mask, 2:]
             # Reshape to 3D: (Number of Chunks, Components, Polynomial Degree)
-            coefficients.shape = (filtered_n, component_num, deg)
+            coefficients = np.reshape(coefficients, (filtered_n, component_num, deg), copy=False)
             # Transpose dimensions to optimize for vectorized evaluation
             # From: (n, component_num, deg)
             # To:   (deg, component_num, n)
@@ -573,6 +593,12 @@ class MergedSegment:
             seg_data["chunk_nums"].append(filtered_n)
             seg_data["chunk_lengths"].append(intlen)
             seg_data["coefficients"].append(coefficients)
+
+        if not seg_data["coefficients"]:
+            raise ValueError(
+                "No SPK segments overlap the requested `load_window`. "
+                "Pass a wider `load_window` or `load_window=None` to load the full kernel."
+            )
 
         return cls(jnp.array(seg_data['types']), jnp.array(seg_data['center_ids']), jnp.array(seg_data['target_ids']),
                    jnp.array(seg_data['seg_starts']), jnp.array(seg_data['seg_ends']),
@@ -621,8 +647,7 @@ class MergedSegment:
         tdb_jd1 = PrecisionOps.for_values(tdb_jd1).ensure(tdb_jd1)
         tdb_jd2 = PrecisionOps.for_values(tdb_jd2).ensure(tdb_jd2)
         outside = jnp.logical_not(self.is_covered_sec(self._tdb_sec(tdb_jd1, tdb_jd2)))
-        message = "SPK evaluation error: requested TDB epoch is outside the loaded SPK coverage."
-        return eqx.error_if(tdb_jd1, outside, message), eqx.error_if(tdb_jd2, outside, message)
+        return eqx.error_if(tdb_jd1, outside, _COVERAGE_ERROR_MESSAGE), eqx.error_if(tdb_jd2, outside, _COVERAGE_ERROR_MESSAGE)
 
     def pos(self, tdb_jd1: Array, tdb_jd2: Array) -> Array:
         """Return positions at ``TDB`` epochs.
@@ -695,40 +720,206 @@ class MergedSegment:
         return self.__str__()
 
 
-class TTMinusTDBKernel(eqx.Module):
-    """Kernel wrapper for the ``TT - TDB`` time offset segment."""
-    segment: MergedSegment
+def _select_packed_polynomial(
+        seg_starts_sec: Array,
+        num_segs: Array,
+        chunk_nums: Array,
+        chunk_lengths_sec: Array,
+        chunk_offsets: Array,
+        flat_coefficients: Array,
+        tdb_jd1: float,
+        tdb_jd2: float,
+) -> tuple[Array, Array, Array]:
+    """Select one SPK coefficient block from a flat packed chunk table."""
+    ops = PrecisionOps.for_values(tdb_jd1, tdb_jd2)
+    flat_coefficients = jax.lax.stop_gradient(flat_coefficients)
+    seg_starts_sec = jax.lax.stop_gradient(seg_starts_sec)
+    chunk_nums = jax.lax.stop_gradient(chunk_nums)
+    chunk_offsets = jax.lax.stop_gradient(chunk_offsets)
+    j2000 = J2000_D64 if ops.is_d64 else J2000
+    day_s = DAY_S_D64 if ops.is_d64 else DAY_S
+    dt_j2000_1 = (tdb_jd1 - j2000) * day_s
+    dt_j2000_2 = tdb_jd2 * day_s
+    tdb_sec = dt_j2000_1 + dt_j2000_2
 
-    def tt_minus_tdb(self, tdb_jd1: Array, tdb_jd2: Array) -> Array:
-        """Return ``TT - TDB`` at ``TDB`` epochs.
+    seg_idx = jnp.searchsorted(seg_starts_sec, ops.to_f64(tdb_sec), side='right') - 1
+    seg_idx = jnp.clip(seg_idx, 0, num_segs - 1)
+    if ops.is_d64:
+        seg_idx = jnp.where((seg_idx > 0) & (tdb_sec < seg_starts_sec[seg_idx]), seg_idx - 1, seg_idx)
+    seg_start_sec = seg_starts_sec[seg_idx]
+    chunk_length_sec = ops.from_f64(chunk_lengths_sec[seg_idx])
+    dt_seg1 = dt_j2000_1 - seg_start_sec
+    dt_seg2 = dt_j2000_2
+    dt_seg = dt_seg1 + dt_seg2
+    chunk_idx = jnp.floor(ops.to_f64(dt_seg) / ops.to_f64(chunk_length_sec)).astype(int)
+    chunk_idx = jnp.clip(chunk_idx, 0, chunk_nums[seg_idx] - 1)
+    chunk_offset = chunk_idx.astype(jnp.float64) * chunk_length_sec
+    dt_chunk = (dt_seg1 - chunk_offset) + dt_seg2
+    if ops.is_d64:
+        step_back = (chunk_idx > 0) & (dt_chunk < 0.0)
+        step_fwd = (chunk_idx < chunk_nums[seg_idx] - 1) & (dt_chunk >= chunk_length_sec)
+        chunk_idx = jnp.where(step_back, chunk_idx - 1, jnp.where(step_fwd, chunk_idx + 1, chunk_idx))
+        dt_chunk = ops.where(
+            step_back,
+            dt_chunk + chunk_length_sec,
+            ops.where(step_fwd, dt_chunk - chunk_length_sec, dt_chunk),
+        )
+    global_chunk_idx = chunk_offsets[seg_idx] + chunk_idx
+    coefficient = flat_coefficients[:, :, global_chunk_idx]
+    return coefficient, dt_chunk, chunk_length_sec
 
-        Parameters
-        ----------
-        tdb_jd1, tdb_jd2 : Array
-            Two parts of each ``TDB`` Julian Date.
 
-        Returns
-        -------
-        Array
-            Time offset in seconds.
-        """
-        return self.segment.pos(tdb_jd1, tdb_jd2)[..., 0]
+def _compute_packed_position_single(
+        seg_starts_sec: Array, num_segs: Array, chunk_nums: Array,
+        chunk_lengths_sec: Array, chunk_offsets: Array, flat_coefficients: Array,
+        tdb_jd1: float, tdb_jd2: float,
+) -> Array:
+    coefficient, dt_chunk, chunk_length_sec = _select_packed_polynomial(
+        seg_starts_sec, num_segs, chunk_nums, chunk_lengths_sec,
+        chunk_offsets, flat_coefficients, tdb_jd1, tdb_jd2,
+    )
+    tdb_scale = normalize_spk_time(dt_chunk, chunk_length_sec)
+    return compute_chebyshev_polynomial(tdb_scale, coefficient)
 
-    def dtt_minus_tdb_dtdb(self, tdb_jd1: Array, tdb_jd2: Array) -> Array:
-        """Return the derivative of ``TT - TDB`` with respect to ``TDB``.
 
-        Parameters
-        ----------
-        tdb_jd1, tdb_jd2 : Array
-            Two parts of each ``TDB`` Julian Date.
+def _compute_packed_pva_single(
+        seg_starts_sec: Array, num_segs: Array, chunk_nums: Array,
+        chunk_lengths_sec: Array, chunk_offsets: Array, flat_coefficients: Array,
+        tdb_jd1: float, tdb_jd2: float,
+) -> Tuple[Array, Array, Array]:
+    ops = PrecisionOps.for_values(tdb_jd1, tdb_jd2)
+    coefficient, dt_chunk, chunk_length_sec = _select_packed_polynomial(
+        seg_starts_sec, num_segs, chunk_nums, chunk_lengths_sec,
+        chunk_offsets, flat_coefficients, tdb_jd1, tdb_jd2,
+    )
+    day_seconds = DAY_S_D64 if ops.is_d64 else jnp.asarray(DAY_S, dtype=dt_chunk.dtype)
+    zero = ops.zeros_like(chunk_length_sec)
 
-        Returns
-        -------
-        Array
-            Derivative in seconds per second.
-        """
-        _, rate_per_day = self.segment.state(tdb_jd1, tdb_jd2)
-        return rate_per_day[..., 0] / DAY_S
+    def normalized_time_with_rate(offset):
+        return jax.jvp(
+            normalize_spk_time,
+            (offset, chunk_length_sec),
+            (day_seconds, zero),
+        )
+
+    (tdb_scale, scale_rate), (_, scale_acceleration) = jax.jvp(
+        normalized_time_with_rate, (dt_chunk,), (day_seconds,),
+    )
+    pos, dpos, d2pos = compute_chebyshev_polynomial_with_derivatives(
+        tdb_scale, coefficient,
+    )
+    vel = dpos * scale_rate
+    acc = d2pos * scale_rate * scale_rate + dpos * scale_acceleration
+    return pos, vel, acc
+
+
+class PackedSegmentGroup(eqx.Module):
+    """Homogeneous batch of :class:`MergedSegment` objects packed into one flat chunk table.
+
+    Segments with differing Chebyshev degrees, segment counts, or chunk counts
+    are degree-padded with leading zeros (an exact identity in the high-to-low
+    Clenshaw recurrence) and concatenated along one contiguous chunk axis so a
+    full planetary/asteroid batch evaluates in a single ``vmap``.
+    """
+
+    seg_starts_sec: Array
+    seg_ends_sec: Array
+    num_segs: Array
+    chunk_nums: Array
+    chunk_lengths_sec: Array
+    chunk_offsets: Array
+    flat_coefficients: Array
+
+    @classmethod
+    def from_segments(cls, segments: List["MergedSegment"]) -> "PackedSegmentGroup":
+        """Pack a non-empty list of ``MergedSegment`` objects with matching component count."""
+        n_members = len(segments)
+        max_segs = max(int(seg.seg_starts_sec.shape[0]) for seg in segments)
+        max_deg = max(int(seg.coefficients.shape[1]) for seg in segments)
+        comp_num = int(segments[0].coefficients.shape[2])
+        coeff_dtype = np.asarray(segments[0].coefficients).dtype
+
+        seg_starts = np.full((n_members, max_segs), np.inf, dtype=np.float64)
+        seg_ends = np.full((n_members, max_segs), -np.inf, dtype=np.float64)
+        num_segs = np.zeros((n_members,), dtype=np.int32)
+        chunk_nums = np.ones((n_members, max_segs), dtype=np.int32)
+        chunk_lengths = np.ones((n_members, max_segs), dtype=np.float64)
+        chunk_offsets = np.zeros((n_members, max_segs), dtype=np.int32)
+
+        total_chunks = sum(int(np.sum(np.asarray(seg.chunk_nums, dtype=np.int64))) for seg in segments)
+        flat_coeffs = np.zeros((max_deg, comp_num, total_chunks), dtype=coeff_dtype)
+        cursor = 0
+        for u, seg in enumerate(segments):
+            s_count = int(seg.seg_starts_sec.shape[0])
+            num_segs[u] = s_count
+            seg_starts[u, :s_count] = np.asarray(seg.seg_starts_sec, dtype=np.float64)
+            seg_ends[u, :s_count] = np.asarray(seg.seg_ends_sec, dtype=np.float64)
+            c_nums = np.asarray(seg.chunk_nums, dtype=np.int32)
+            chunk_nums[u, :s_count] = c_nums
+            chunk_lengths[u, :s_count] = np.asarray(seg.chunk_lengths_sec, dtype=np.float64)
+
+            raw_coeff = np.asarray(seg.coefficients, dtype=coeff_dtype)
+            deg = raw_coeff.shape[1]
+            pad_hi = max_deg - deg
+            for s in range(s_count):
+                n_c = int(c_nums[s])
+                chunk_offsets[u, s] = cursor
+                flat_coeffs[pad_hi:, :, cursor : cursor + n_c] = raw_coeff[s, :, :, :n_c]
+                cursor += n_c
+
+        return cls(
+            seg_starts_sec=jnp.asarray(seg_starts),
+            seg_ends_sec=jnp.asarray(seg_ends),
+            num_segs=jnp.asarray(num_segs),
+            chunk_nums=jnp.asarray(chunk_nums),
+            chunk_lengths_sec=jnp.asarray(chunk_lengths),
+            chunk_offsets=jnp.asarray(chunk_offsets),
+            flat_coefficients=jnp.asarray(flat_coeffs),
+        )
+
+    def _check_coverage(self, tdb_jd1: Array, tdb_jd2: Array) -> tuple[Array, Array]:
+        tdb_jd1 = PrecisionOps.for_values(tdb_jd1).ensure(tdb_jd1)
+        tdb_jd2 = PrecisionOps.for_values(tdb_jd2).ensure(tdb_jd2)
+        tdb_sec = MergedSegment._tdb_sec(tdb_jd1, tdb_jd2)
+        t = PrecisionOps.for_values(tdb_sec).ensure(tdb_sec)
+        t_exp = t[None, ..., None]
+        starts = self.seg_starts_sec[(slice(None),) + (None,) * t.ndim + (slice(None),)]
+        ends = self.seg_ends_sec[(slice(None),) + (None,) * t.ndim + (slice(None),)]
+        covered = jnp.any((starts <= t_exp) & (t_exp <= ends), axis=-1)
+        outside = jnp.any(jnp.logical_not(covered))
+        return eqx.error_if(tdb_jd1, outside, _COVERAGE_ERROR_MESSAGE), eqx.error_if(tdb_jd2, outside, _COVERAGE_ERROR_MESSAGE)
+
+    def pos(self, tdb_jd1: Array, tdb_jd2: Array) -> Array:
+        """Evaluate positions for all packed segments at ``(tdb_jd1, tdb_jd2)``."""
+        tdb_jd1, tdb_jd2 = self._check_coverage(tdb_jd1, tdb_jd2)
+
+        def _eval_one_member(starts, n_segs, c_nums, c_lens, c_offs):
+            scalar_fn = partial(
+                _compute_packed_position_single,
+                starts, n_segs, c_nums, c_lens, c_offs, self.flat_coefficients,
+            )
+            return safe_dispatch(scalar_fn, (0, 0), tdb_jd1, tdb_jd2)
+
+        return jax.vmap(_eval_one_member)(
+            self.seg_starts_sec, self.num_segs, self.chunk_nums,
+            self.chunk_lengths_sec, self.chunk_offsets,
+        )
+
+    def pva(self, tdb_jd1: Array, tdb_jd2: Array) -> Tuple[Array, Array, Array]:
+        """Evaluate positions, velocities, and accelerations for all packed segments."""
+        tdb_jd1, tdb_jd2 = self._check_coverage(tdb_jd1, tdb_jd2)
+
+        def _eval_one_member(starts, n_segs, c_nums, c_lens, c_offs):
+            scalar_fn = partial(
+                _compute_packed_pva_single,
+                starts, n_segs, c_nums, c_lens, c_offs, self.flat_coefficients,
+            )
+            return safe_dispatch(scalar_fn, (0, 0), tdb_jd1, tdb_jd2)
+
+        return jax.vmap(_eval_one_member)(
+            self.seg_starts_sec, self.num_segs, self.chunk_nums,
+            self.chunk_lengths_sec, self.chunk_offsets,
+        )
 
 
 class Ephemeris:
@@ -738,29 +929,35 @@ class Ephemeris:
     ----------
     filepath : str or list[str]
         One SPK kernel path or an ordered list of kernel paths.
-    load_window : tuple[TDBView, TDBView] or None, optional
-        Inclusive scalar ``TDB`` window used when loading SPK segments. If
-        omitted, all segments remain eligible for later path loads.
+    load_window : tuple[TDBView, TDBView] or "default" or None, default="default"
+        Inclusive scalar ``TDB`` window used when loading SPK segments.
+        ``"default"`` restricts loading to ``1800-01-01`` through
+        ``2200-01-01`` ``TDB`` to keep multi-millennium kernels compact in
+        memory. Pass ``None`` to load the full kernel coverage.
     """
 
-    def __init__(self, filepath: Union[str, List[str]],
-                 load_window: Optional[Tuple[TDBView, TDBView]] = None) -> None:
+    def __init__(
+        self,
+        filepath: Union[str, List[str]],
+        load_window: Union[Tuple[TDBView, TDBView], Literal["default"], None] = "default",
+    ) -> None:
         """Initialize an ephemeris container from one SPK kernel set.
 
         Parameters
         ----------
         filepath : str or list[str]
             One SPK kernel path or an ordered list of kernel paths.
-        load_window : tuple[TDBView, TDBView] or None, optional
-            Inclusive scalar ``TDB`` window used to discard SPK segments that
-            are entirely outside the requested coverage interval.
+        load_window : tuple[TDBView, TDBView] or "default" or None, default="default"
+            Inclusive scalar ``TDB`` window used to discard SPK segments
+            outside the requested coverage interval. ``"default"`` loads
+            ``1800-01-01`` through ``2200-01-01`` ``TDB``; pass ``None`` to
+            load all segments in the kernel.
         """
         self.spks = self._setup_spks(filepath)
         self.load_window = _normalize_load_window(load_window)
         self.graph = collections.defaultdict(list)
         self._build_graph()
         self.cache_path: Dict[Tuple[str, str], 'MergedSegment'] = {}
-        self.cache_tt_minus_tdb_kernel = None
 
     @staticmethod
     def _setup_spks(filepath: Union[str, List[str]]) -> List[jplephem.spk.SPK]:
@@ -842,36 +1039,6 @@ class Ephemeris:
                 segments.append(seg)
                 signs.append(-1.)
         return tuple(segments), tuple(signs)
-
-    def load_tt_minus_tdb_kernel(self) -> TTMinusTDBKernel:
-        """Load and cache the ``TT - TDB`` kernel segment.
-
-        Returns
-        -------
-        TTMinusTDBKernel
-            Kernel wrapper for the time offset.
-
-        Raises
-        ------
-        ValueError
-            If the loaded kernels do not contain a ``TT - TDB`` segment.
-        """
-        if self.cache_tt_minus_tdb_kernel is not None:
-            return self.cache_tt_minus_tdb_kernel
-        segments = []
-        for spk in self.spks:
-            for seg in spk.segments:
-                if seg.center == 1000000000 and seg.target == 1000000001:
-                    segments.append(seg)
-        if not segments:
-            raise ValueError(
-                "No TT-TDB segment (1000000001 relative to 1000000000) "
-                "was found in the loaded SPK kernels."
-            )
-        self.cache_tt_minus_tdb_kernel = TTMinusTDBKernel(
-            MergedSegment.from_jplephem_segments(segments, load_window=self.load_window)
-        )
-        return self.cache_tt_minus_tdb_kernel
 
     @property
     def available_bodies(self) -> List[str]:

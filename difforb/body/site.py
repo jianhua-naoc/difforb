@@ -306,7 +306,7 @@ def parse_site_keys(keys: Union[str, List[str], np.ndarray]) -> SiteKeyBatch:
 
 
 def site_identity_keys(keys: Union[str, List[str], np.ndarray]) -> np.ndarray:
-    """Return station-identity keys for one or more observer keys."""
+    """Return observatory-identity keys for one or more observer keys."""
     return np.asarray(parse_site_keys(keys).identity_keys, dtype=str)
 
 
@@ -319,9 +319,31 @@ class Site(BatchableObject):
     """Observer sites stored as a uniform numerical batch.
 
     A ``Site`` may contain fixed ground, roving ground, and space observers in
-    the same batch. Ground rows store ``ITRS`` positions. Space rows store
+    the same batch. Ground rows store ``ITRS`` positions, and space rows store
     canonical ``GCRS`` position and velocity. String metadata is static PyTree
-    data; numerical state is stored in JAX arrays.
+    data, while numerical state is stored in JAX arrays.
+
+    Parameters
+    ----------
+    kind_ids : array-like of int
+        Site type codes matching ``TYPE_COMMON_GROUND``,
+        ``TYPE_ROVING_GROUND``, or ``TYPE_SATELLITE``.
+    itrs_pos : array-like, shape (..., 3)
+        Ground observatory positions in ``ITRS`` (au).
+    itrs_lon : array-like
+        East longitude of ground observatories (radians).
+    gcrs_pos : array-like, shape (..., 3)
+        Spacecraft positions in ``GCRS`` (au).
+    gcrs_vel : array-like, shape (..., 3)
+        Spacecraft velocities in ``GCRS`` (au/day).
+    raw_keys : tuple[str, ...], optional
+        Original unparsed site keys.
+    codes : tuple[str, ...], optional
+        Base MPC or radar observatory codes.
+    identity_keys : tuple[str, ...], optional
+        Canonical keys identifying unique observer rows.
+    display_labels : tuple[str, ...], optional
+        Human-readable labels used in reports and tables.
     """
     TYPE_COMMON_GROUND: ClassVar[int] = _SITE_TYPE_COMMON_GROUND
     TYPE_ROVING_GROUND: ClassVar[int] = _SITE_TYPE_ROVING_GROUND
@@ -564,8 +586,8 @@ class Site(BatchableObject):
     def ground_itrs(self) -> WGS84:
         """Ground coordinates stored as ``WGS84``.
 
-        Space rows contain dummy zeros. Use :meth:`require_ground` when a
-        caller requires every row to be terrestrial.
+        Space rows contain dummy zeros. Call :meth:`require_ground` to verify
+        that every row is a ground site.
         """
         return WGS84(self.itrs_pos, self.itrs_lon)
 

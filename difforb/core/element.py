@@ -474,10 +474,10 @@ class KepElement(BatchableObject):
         Build from the classical ``(a, e, i, node, peri, M)`` elements set.
     from_true_anomaly
         Build from ``(p, e, i, node, peri, v)`` elements set.
-    from_equinoctial_elements
+    from_equinoctial
         Build from equinoctial elements.
-    from_helio_eclip_j2000
-        Build from a heliocentric JPL Horizons ecliptic-of-J2000 state vector.
+    from_state
+        Build from a Cartesian :class:`~difforb.core.state.state.State`.
 
     Examples
     --------
@@ -669,16 +669,16 @@ class KepElement(BatchableObject):
                    m_rad)
 
     @classmethod
-    def from_equinoctial_elements(cls, tt: TTView, a: Float[ArrayLike, "..."], g: Float[ArrayLike, "..."],
-                                  f: Float[ArrayLike, "..."],
-                                  k: Float[ArrayLike, "..."], h: Float[ArrayLike, "..."],
-                                  M: Float[ArrayLike, "..."]) -> 'KepElement':
+    def from_equinoctial(cls, tdb: TDBView, a: Float[ArrayLike, "..."], g: Float[ArrayLike, "..."],
+                         f: Float[ArrayLike, "..."],
+                         k: Float[ArrayLike, "..."], h: Float[ArrayLike, "..."],
+                         M: Float[ArrayLike, "..."]) -> 'KepElement':
         """Build from equinoctial elements.
 
         Parameters
         ----------
-        tt : TTView
-            Epoch in ``TT``.
+        tdb : TDBView
+            Epoch in ``TDB``.
         a : Float[ArrayLike, "..."]
             Semi-major axis in ``au``.
         g : Float[ArrayLike, "..."]
@@ -695,13 +695,13 @@ class KepElement(BatchableObject):
         Returns
         -------
         KepElement
-            Equivalent element set at the corresponding ``TDB`` epoch.
+            Equivalent element set at ``tdb``.
 
         References
         ----------
         1. https://spsweb.fltops.jpl.nasa.gov/portaldataops/mpg/MPG_Docs/Source%20Docs/EquinoctalElements-modified.pdf.
         """
-        validate_timeview(tt, TTView, 'tt')
+        validate_timeview(tdb, TDBView, 'tdb')
         a = jnp.asarray(a, dtype=float)
         g = jnp.asarray(g, dtype=float)
         f = jnp.asarray(f, dtype=float)
@@ -715,7 +715,7 @@ class KepElement(BatchableObject):
         peri = jnp.atan2(g * h - f * k, f * h + g * k) % double_pi
         node = jnp.atan2(k, h) % double_pi
         m = (M - jnp.atan2(g, f)) % double_pi
-        return cls.from_classical(tdb=tt.time.tdb(),
+        return cls.from_classical(tdb=tdb,
                                   a=a, e=e, inc=inc, peri=peri, node=node, m=m, degrees=False)
 
     @classmethod

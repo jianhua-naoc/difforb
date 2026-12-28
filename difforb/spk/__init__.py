@@ -8,7 +8,7 @@ This module exposes one small process-local registry for the default
 from __future__ import annotations
 
 from importlib import import_module
-from typing import TYPE_CHECKING, Optional, Sequence
+from typing import TYPE_CHECKING, Literal, Optional, Sequence
 
 if TYPE_CHECKING:
     from difforb.core.time.timescale import TDBView
@@ -20,7 +20,7 @@ _DEFAULT_EPHEMERIS: Optional["Ephemeris"] = None
 def set_default_ephemeris(
         ephemeris: "Ephemeris | str | Sequence[str]",
         *,
-        load_window: "tuple[TDBView, TDBView] | None" = None,
+        load_window: "tuple[TDBView, TDBView] | Literal['default'] | None" = "default",
 ) -> "Ephemeris":
     """Register one process-local default ephemeris.
 
@@ -30,10 +30,12 @@ def set_default_ephemeris(
         Default ephemeris source. This may be an already constructed
         :class:`Ephemeris` object, one kernel path, or a sequence of kernel
         paths.
-    load_window : tuple[TDBView, TDBView], optional
+    load_window : tuple[TDBView, TDBView] or "default" or None, default="default"
         Inclusive scalar ``TDB`` load window forwarded to :class:`Ephemeris`
-        when ``ephemeris`` is a path or path sequence. This argument must be
-        omitted when ``ephemeris`` is already an :class:`Ephemeris` object.
+        when ``ephemeris`` is a path or path sequence. ``"default"`` loads
+        ``1800-01-01`` through ``2200-01-01`` ``TDB``; pass ``None`` to load
+        the full kernel coverage. This argument must be omitted when
+        ``ephemeris`` is already an :class:`Ephemeris` object.
 
     Returns
     -------
@@ -49,7 +51,7 @@ def set_default_ephemeris(
     Ephemeris = getattr(import_module("difforb.spk.spk"), "Ephemeris")
     global _DEFAULT_EPHEMERIS
     if isinstance(ephemeris, Ephemeris):
-        if load_window is not None:
+        if load_window != "default":
             raise ValueError(
                 "`load_window` cannot be provided when registering an existing Ephemeris object."
             )

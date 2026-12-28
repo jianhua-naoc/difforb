@@ -140,7 +140,7 @@ def test_ephbody_batch_reuses_shared_paths_and_matches_individual_bodies():
         body._bcrs_pva_jd(tdb.jd1, tdb.jd2) for body in bodies
     ]))
 
-    assert len(batch.segment_groups) == 2
+    assert len(batch.segment_groups) == 1
     assert sum(len(members) for members in batch.group_members) == 3
     assert_array_equal(positions, expected_positions)
     for actual, expected in zip(pva, expected_pva):

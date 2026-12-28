@@ -24,8 +24,6 @@ from jax.typing import ArrayLike
 
 jax.config.update("jax_enable_x64", True)
 
-_SPLIT_MASK_U64 = jnp.uint64(0xFFFFFFFFF8000000)
-
 
 # =============================================================================
 # Error-free transformations (protected against XLA/LLVM reassociation & FMA)
@@ -45,19 +43,6 @@ def _quick_two_sum(a: Array, b: Array) -> tuple[Array, Array]:
     s = jax.lax.optimization_barrier(a + b)
     e = b - jax.lax.optimization_barrier(s - a)
     return s, e
-
-
-def _split_f64(a: Array) -> tuple[Array, Array]:
-    """Split a ``float64`` value into 26-bit ``a_hi`` and 27-bit ``a_lo``.
-
-    Uses an IEEE 754 ``uint64`` mantissa bitmask instead of Veltkamp's
-    ``(2**27 + 1) * a - a`` so LLVM FMA contraction cannot fold away the
-    rounding step, and so values of any finite magnitude split without overflow.
-    """
-    bits = jax.lax.bitcast_convert_type(a, jnp.uint64)
-    a_hi = jax.lax.bitcast_convert_type(jnp.bitwise_and(bits, _SPLIT_MASK_U64), jnp.float64)
-    a_lo = a - a_hi
-    return a_hi, a_lo
 
 
 @jax.custom_jvp
@@ -84,14 +69,9 @@ _freeze_f64.defjvp(_freeze_f64_jvp, symbolic_zeros=True)
 
 
 def _two_prod(a: Array, b: Array) -> tuple[Array, Array]:
-    """Dekker's error-free transformation for ``a * b = p + e``."""
-    p = _freeze_f64(a * b)
-    a_hi, a_lo = _split_f64(a)
-    b_hi, b_lo = _split_f64(b)
-    err = jax.lax.optimization_barrier(a_hi * b_hi - p)
-    err = jax.lax.optimization_barrier(err + a_hi * b_lo)
-    err = jax.lax.optimization_barrier(err + a_lo * b_hi)
-    err = err + _freeze_f64(a_lo * b_lo)
+    """FMA-based error-free transformation for ``a * b = p + e``."""
+    p = jax.lax.optimization_barrier(a * b)
+    err = jax.lax.fma(a, b, -p)
     return p, err
 
 
@@ -112,7 +92,7 @@ def _d64_add_primal(a_hi: Array, a_lo: Array, b_hi: Array, b_lo: Array) -> tuple
 def _d64_mul_primal(a_hi: Array, a_lo: Array, b_hi: Array, b_lo: Array) -> tuple[Array, Array]:
     """Accurate double-double multiplication."""
     p1, p2 = _two_prod(a_hi, b_hi)
-    p2 = p2 + (a_hi * b_lo + a_lo * b_hi)
+    p2 = jax.lax.fmuladd(a_hi, b_lo, jax.lax.fmuladd(a_lo, b_hi, p2))
     return _quick_two_sum(p1, p2)
 
 

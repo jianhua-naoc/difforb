@@ -13,7 +13,7 @@ from jaxtyping import Float
 
 from difforb.core.time.timescale import TDBView
 from difforb.core.validate import validate_timeview
-from difforb.spk.spk import Ephemeris, MergedSegment
+from difforb.spk.spk import Ephemeris, MergedSegment, PackedSegmentGroup
 from difforb.core.constants import INV_AU_KM, INV_AU_KM_D64
 from difforb.core.precision import PrecisionOps
 from difforb.core.state.frame import BCRS, Frame
@@ -202,19 +202,14 @@ class EphemerisBodyBatch(eqx.Module):
 
         groups = {}
         for index, segment in enumerate(unique_segments):
-            signature = tuple(
-                (leaf.shape, str(leaf.dtype))
-                for leaf in jax.tree_util.tree_leaves(segment)
-            )
+            signature = (int(segment.coefficients.shape[2]), str(segment.coefficients.dtype))
             groups.setdefault(signature, []).append(index)
 
         segment_groups = []
         group_members = []
         for indices in groups.values():
             segments = [unique_segments[index] for index in indices]
-            segment_groups.append(
-                jax.tree_util.tree_map(lambda *leaves: jnp.stack(leaves), *segments)
-            )
+            segment_groups.append(PackedSegmentGroup.from_segments(segments))
             group_members.append(tuple(indices))
 
         self.segment_groups = tuple(segment_groups)
@@ -228,19 +223,15 @@ class EphemerisBodyBatch(eqx.Module):
         segment_count = sum(len(members) for members in self.group_members)
         segment_values = [None] * segment_count
 
-        for segments, members in zip(self.segment_groups, self.group_members):
+        for group, members in zip(self.segment_groups, self.group_members):
             if derivatives:
-                positions, velocities, accelerations = jax.vmap(
-                    MergedSegment.pva, in_axes=(0, None, None),
-                )(segments, tdb_jd1, tdb_jd2)
+                positions, velocities, accelerations = group.pva(tdb_jd1, tdb_jd2)
                 for position, velocity, acceleration, index in zip(
                         positions, velocities, accelerations, members,
                 ):
                     segment_values[index] = (position, velocity, acceleration)
             else:
-                positions = jax.vmap(
-                    MergedSegment.pos, in_axes=(0, None, None),
-                )(segments, tdb_jd1, tdb_jd2)
+                positions = group.pos(tdb_jd1, tdb_jd2)
                 for position, index in zip(positions, members):
                     segment_values[index] = position
 

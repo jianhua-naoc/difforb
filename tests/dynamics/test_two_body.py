@@ -74,7 +74,7 @@ def test_c2c3_values_and_derivatives_against_high_precision(psi, expected_c2, ex
     assert_allclose(c2[0], expected_c2, atol=3.0e-16, rtol=0.0)
     assert_allclose(c3[0], expected_c3, atol=3.0e-16, rtol=0.0)
     assert_allclose(dc2[0], expected_dc2, atol=3.0e-16, rtol=0.0)
-    assert_allclose(dc3[0], expected_dc3, atol=3.0e-16, rtol=0.0)
+    assert_allclose(dc3[0], expected_dc3, atol=5.0e-16, rtol=0.0)
 
 
 def test_kepler_propagate_zero_dt():

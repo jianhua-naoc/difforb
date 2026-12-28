@@ -16,7 +16,6 @@ from difforb.core.constants import J2000, JULIAN_CENTURY, DAY_S
 from difforb.core.eop.container import EarthOrientationData
 from difforb.core.time.ut1 import tt_to_ut1_single
 from difforb.core.time.utils import ut1_fraction
-from difforb.spk.spk import TTMinusTDBKernel
 
 jax.config.update("jax_enable_x64", True)
 
@@ -137,26 +136,6 @@ def tt_to_tdb_single(lon: Float[Array, ""], u: Float[Array, ""], v: Float[Array,
     return tdb_jd1, tdb_jd2
 
 
-# def tt_to_tdb_jpl_geo_single(
-#         tt_jd1: Float[Array, ""],
-#         tt_jd2: Float[Array, ""],
-#         tt_minus_tdb_kernel: TTMinusTDBKernel,
-# ) -> tuple[Float[Array, ""], Float[Array, ""]]:
-#     tdb_jd1 = tt_jd1
-#     est_delta = tt_minus_tdb_kernel.tt_minus_tdb(tt_jd1, tt_jd2)
-#     est_tdb_jd2 = tt_jd2 - est_delta / DAY_S
-#
-#     def body_func(_, est_tdb_jd2):
-#         delta_tt_tdb = tt_minus_tdb_kernel.tt_minus_tdb(tdb_jd1, est_tdb_jd2)
-#         rate = tt_minus_tdb_kernel.dtt_minus_tdb_dtdb(tdb_jd1, est_tdb_jd2)
-#
-#         residual = est_tdb_jd2 + delta_tt_tdb / DAY_S - tt_jd2
-#         return est_tdb_jd2 - residual / (1.0 + rate)
-#
-#     est_tdb_jd2 = jax.lax.fori_loop(0, 3, body_func, est_tdb_jd2)
-#     return tdb_jd1, est_tdb_jd2
-
-
 def tdb_to_tt_single(lon: Float[Array, ""], u: Float[Array, ""], v: Float[Array, ""], tdb_jd1: Float[Array, ""],
                      tdb_jd2: Float[Array, ""], eop: EarthOrientationData) -> tuple[Float[Array, ""], Float[Array, ""]]:
     """Transform ``TDB`` epoch to ``TT`` epoch.
@@ -201,14 +180,6 @@ def tdb_to_tt_single(lon: Float[Array, ""], u: Float[Array, ""], v: Float[Array,
 
     est_tt_jd1, est_tt_jd2 = jax.lax.fori_loop(0, 3, body_func, (tdb_jd1, tdb_jd2))
     return est_tt_jd1, est_tt_jd2
-
-
-# def tdb_to_tt_jpl_geo_single(tdb_jd1: Float[Array, ""], tdb_jd2: Float[Array, ""], tt_minus_tdb_kernel: TTMinusTDBKernel) -> \
-#         tuple[Float[Array, ""], Float[Array, ""]]:
-#     delta_tt_tdb = tt_minus_tdb_kernel.tt_minus_tdb(tdb_jd1, tdb_jd2)
-#     tt_jd1 = tdb_jd1
-#     tt_jd2 = tdb_jd2 + delta_tt_tdb / DAY_S
-#     return tt_jd1, tt_jd2
 
 
 # =========================================================================

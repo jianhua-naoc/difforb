@@ -30,7 +30,7 @@ from jax import Array
 from jax.typing import ArrayLike
 
 from difforb.core.precision import PrecisionName, PrecisionOps
-from difforb.core.validate import coerce_optional_scalar_float, coerce_scalar_float, coerce_scalar_int
+from difforb.core.validate import normalize_optional_scalar_float, normalize_scalar_float, normalize_scalar_int
 from difforb.dynamics.force_model import ForceModel
 from difforb.integrator.base import NumericalIntegrator
 from difforb.integrator.gauss_radau_tables import GaussRadauTable
@@ -98,12 +98,14 @@ def predict_pos(
         compensation_pos,
 ):
     """Predict position at normalized substep ``h in [0, 1]`` (Everhart eq. 7)."""
-    coeffs_rev = (b * table.inv_pos_denoms)[::-1]
+    coeffs = b * table.inv_pos_denoms
+    if not ops.is_d64:
+        poly_val = jax.lax.polynomial(h, [coeffs[i] for i in range(table.m)])
+    else:
+        def _horner(carry, c):
+            return carry * h + c, None
 
-    def _horner(carry, c):
-        return carry * h + c, None
-
-    poly_val, _ = jax.lax.scan(_horner, ops.zeros_like(pos0), coeffs_rev)
+        poly_val, _ = jax.lax.scan(_horner, ops.zeros_like(pos0), coeffs[::-1])
 
     t = h * dt
     t2 = t * t
@@ -122,12 +124,14 @@ def predict_vel(
         compensation_vel,
 ):
     """Predict velocity at normalized substep ``h in [0, 1]`` (Everhart eq. 6)."""
-    coeffs_rev = (b * table.inv_vel_denoms)[::-1]
+    coeffs = b * table.inv_vel_denoms
+    if not ops.is_d64:
+        poly_val = jax.lax.polynomial(h, [coeffs[i] for i in range(table.m)])
+    else:
+        def _horner(carry, c):
+            return carry * h + c, None
 
-    def _horner(carry, c):
-        return carry * h + c, None
-
-    poly_val, _ = jax.lax.scan(_horner, ops.zeros_like(vel0), coeffs_rev)
+        poly_val, _ = jax.lax.scan(_horner, ops.zeros_like(vel0), coeffs[::-1])
 
     t = h * dt
     base = vel0 + acc0 * t
@@ -367,10 +371,20 @@ def gauss_radau_init_state(
         acc_fn: Callable,
         y0: tuple[Any, Any],
         args: Any,
+        *,
+        prepare_fn: Callable | None = None,
+        eval_prepared_fn: Callable | None = None,
 ) -> GaussRadauSolverState:
     """Initialize :class:`GaussRadauSolverState` at ``t = 0``."""
     pos0, vel0 = y0
-    acc0 = acc_fn(ops.zeros(()), y0, args)
+    if prepare_fn is not None and eval_prepared_fn is not None:
+        # Match the (m + 1,) node-batch shape used in gauss_radau_step so XLA
+        # compiles only one prepared-background graph instead of a separate
+        # scalar copy of ForceModel / EphemerisBodyBatch.
+        bg0 = _select_node_background(prepare_fn(ops.zeros((table.m + 1,)), args), 0)
+        acc0 = eval_prepared_fn(y0, args, bg0)
+    else:
+        acc0 = acc_fn(ops.zeros(()), y0, args)
     return GaussRadauSolverState(
         prev_b=ops.zeros((table.m, 3)),
         prev_e=ops.zeros((table.m, 3)),
@@ -533,15 +547,15 @@ class GaussRadauStepSizeController(eqx.Module):
             pc_reject_tol: float = 1e-10,
             tail_reject_tol: float = 1e-6,
     ) -> None:
-        self.tol = coerce_scalar_float("tol", tol)
-        self.order = GaussRadauTable.validate_order(coerce_scalar_int("order", order))
-        self.adaptive_mode = coerce_scalar_int("adaptive_mode", adaptive_mode)
+        self.tol = normalize_scalar_float("tol", tol)
+        self.order = GaussRadauTable.validate_order(normalize_scalar_int("order", order))
+        self.adaptive_mode = normalize_scalar_int("adaptive_mode", adaptive_mode)
         if self.adaptive_mode not in ADAPTIVE_MODES:
             raise ValueError(f"adaptive_mode must be one of {ADAPTIVE_MODES}.")
-        self.safety_factor = coerce_scalar_float("safety_factor", safety_factor)
-        self.min_step = coerce_scalar_float("min_step", min_step)
-        self.pc_reject_tol = coerce_scalar_float("pc_reject_tol", pc_reject_tol)
-        self.tail_reject_tol = coerce_scalar_float("tail_reject_tol", tail_reject_tol)
+        self.safety_factor = normalize_scalar_float("safety_factor", safety_factor)
+        self.min_step = normalize_scalar_float("min_step", min_step)
+        self.pc_reject_tol = normalize_scalar_float("pc_reject_tol", pc_reject_tol)
+        self.tail_reject_tol = normalize_scalar_float("tail_reject_tol", tail_reject_tol)
 
     def propose_step(
             self,
@@ -722,7 +736,15 @@ def solve_gauss_radau(
     zero_t = ops.zeros(())
     is_trivial = ops.eq(s_end, zero_t)
 
-    init_solver_state = gauss_radau_init_state(ops, table, acc_fn, y0_val, args)
+    init_solver_state = gauss_radau_init_state(
+        ops,
+        table,
+        acc_fn,
+        y0_val,
+        args,
+        prepare_fn=prepare_fn,
+        eval_prepared_fn=eval_prepared_fn,
+    )
 
     inf_arr = jnp.full((max_steps,), jnp.inf, dtype=jnp.float64)
     init_state = GaussRadauState(
@@ -841,11 +863,41 @@ def solve_gauss_radau(
 # ========================================
 
 class GaussRadauIntegrator(NumericalIntegrator):
-    """Adaptive high-order Gauss-Radau numerical orbit propagator.
+    """Adaptive high-order Gauss-Radau numerical integrator.
 
     Supports any odd order ``order = 2*m + 1 >= 7`` (default ``15``, the
-    classic IAS15 scheme) and arithmetic backends ``"f64"`` and
-    double-double ``"d64"``.
+    classic IAS15 scheme, as well as higher orders such as ``19``, ``23``, and
+    ``27`` for double-double precision) and arithmetic backends ``"f64"``
+    (IEEE-754 double precision) and ``"d64"`` (106-bit double-double precision).
+
+    Parameters
+    ----------
+    order : int, default=15
+        Odd Gauss-Radau collocation order ``order = 2*m + 1 >= 7``.
+    tol : float, optional
+        Adaptive step-size tolerance. If ``None``, defaults to ``1e-12`` for
+        ``"f64"`` and ``1e-16`` for ``"d64"``.
+    max_steps : int, default=2048
+        Maximum number of accepted integration steps per propagation direction
+        (forward and backward).
+    precision : {"f64", "d64"}, default="f64"
+        Working floating-point precision for internal propagation and dense
+        polynomial storage.
+    initial_step : float, default=1e-6
+        Initial trial step size in days.
+    adaptive_mode : {1, 2}, default=2
+        Adaptive step-size error norm mode (``1`` for global acceleration norm,
+        ``2`` for componentwise PRS23 norm).
+    safety_factor : float, default=0.25
+        Step-size safety scaling factor applied during step-size updates.
+    min_step : float, default=0.0
+        Minimum allowed step size in days (``0.0`` disables the lower bound).
+
+    Notes
+    -----
+    Calling an instance integrates a ``ForceModel`` over ``[t_start, t_end]``
+    and returns a ``BiDirectionalInterpolator`` for dense trajectory evaluation
+    at arbitrary epochs inside the propagated interval.
     """
 
     precision: str = eqx.field(static=True)
@@ -870,18 +922,18 @@ class GaussRadauIntegrator(NumericalIntegrator):
             safety_factor: float = 0.25,
             min_step: float = 0.0,
     ) -> None:
-        order = GaussRadauTable.validate_order(coerce_scalar_int("order", order))
+        order = GaussRadauTable.validate_order(normalize_scalar_int("order", order))
         ops = PrecisionOps.from_name(precision)
         precision = ops.name
-        tol_val = coerce_optional_scalar_float("tol", tol)
+        tol_val = normalize_optional_scalar_float("tol", tol)
         # Default tolerance scales with working precision so d64 propagation
         # does not silently run with an f64 step-size tolerance.
         tol = (1.0e-16 if ops.is_d64 else 1.0e-12) if tol_val is None else tol_val
-        max_steps = coerce_scalar_int("max_steps", max_steps)
-        initial_step = coerce_scalar_float("initial_step", initial_step)
-        adaptive_mode = coerce_scalar_int("adaptive_mode", adaptive_mode)
-        safety_factor = coerce_scalar_float("safety_factor", safety_factor)
-        min_step = coerce_scalar_float("min_step", min_step)
+        max_steps = normalize_scalar_int("max_steps", max_steps)
+        initial_step = normalize_scalar_float("initial_step", initial_step)
+        adaptive_mode = normalize_scalar_int("adaptive_mode", adaptive_mode)
+        safety_factor = normalize_scalar_float("safety_factor", safety_factor)
+        min_step = normalize_scalar_float("min_step", min_step)
 
         self._validate_scalar_option("tol", tol)
         self._validate_scalar_option("max_steps", max_steps, integer_only=True)

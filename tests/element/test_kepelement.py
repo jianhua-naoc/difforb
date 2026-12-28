@@ -431,10 +431,10 @@ def test_kepelement_from_classical_state_batch_shapes():
     assert state.vel.shape == (2, 3)
 
 
-def test_from_equinoctial_elements_orbfit_case():
-    tt = Time.from_tt_jd(2460741.0, 0.5).tt
-    element = KepElement.from_equinoctial_elements(
-        tt=tt,
+def test_from_equinoctial_orbfit_case():
+    tdb = Time.from_tdb_jd(2460741.0, 0.5).tdb()
+    element = KepElement.from_equinoctial(
+        tdb=tdb,
         a=2.1109381975974553,
         g=-0.704801207025459,
         f=0.250060102768097,
@@ -451,7 +451,7 @@ def test_from_equinoctial_elements_orbfit_case():
         "m": jnp.deg2rad(335.6918364722530),
     }
     print(
-        "[kepelement.from_equinoctial_elements.orbfit] "
+        "[kepelement.from_equinoctial.orbfit] "
         f"a_diff={float(element.a - expected['a']):+.12e} au "
         f"e_diff={float(element.e - expected['e']):+.12e}"
     )
@@ -464,7 +464,7 @@ def test_from_equinoctial_elements_orbfit_case():
             jnp.cos(getattr(element, key) - expected[key]),
         )
         print(
-            "[kepelement.from_equinoctial_elements.orbfit.angle] "
+            "[kepelement.from_equinoctial.orbfit.angle] "
             f"angle={key:<4} "
             f"diff={float(diff):+.12e} rad"
         )
@@ -493,12 +493,12 @@ def test_from_array_rejects_non_tdb_view():
         KepElement.from_array(tt, jnp.ones(6, dtype=float))
 
 
-def test_from_equinoctial_elements_rejects_non_tt_view():
-    tdb = Time.from_tdb_jd(2460741.5, 0.0).tdb()
+def test_from_equinoctial_rejects_non_tdb_view():
+    tt = Time.from_tt_jd(2460741.5, 0.0).tt
 
-    with pytest.raises(TypeError, match=r"argument `tt` must be an instance of `TTView`"):
-        KepElement.from_equinoctial_elements(
-            tt=tdb,
+    with pytest.raises(TypeError, match=r"argument `tdb` must be an instance of `TDBView`"):
+        KepElement.from_equinoctial(
+            tdb=tt,
             a=2.0,
             g=0.1,
             f=0.2,

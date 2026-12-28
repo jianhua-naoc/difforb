@@ -8,7 +8,6 @@ from difforb.core.constants import DAY_S, J2000
 from difforb.spk.spk import (
     Ephemeris,
     MergedSegment,
-    TTMinusTDBKernel,
     compute_chebyshev_polynomial,
     compute_position,
     compute_position_single,
@@ -341,36 +340,6 @@ def test_merged_segment_is_covered_uses_any_loaded_segment():
     actual = segment.is_covered(jnp.asarray([J2000_JD + 0.5, J2000_JD + 10.5, J2000_JD + 5.0]))
 
     assert_array_equal(actual, jnp.asarray([True, True, False]))
-
-
-def test_tt_minus_tdb_kernel():
-    segment = MergedSegment(
-        types=jnp.asarray([2]),
-        center_ids=jnp.asarray([1000000000]),
-        target_ids=jnp.asarray([1000000001]),
-        seg_starts_sec=jnp.asarray([0.0], dtype=float),
-        seg_ends_sec=jnp.asarray([DAY_SECONDS], dtype=float),
-        component_nums=jnp.asarray([3]),
-        chunk_nums=jnp.asarray([1]),
-        chunk_lengths_sec=jnp.asarray([DAY_SECONDS], dtype=float),
-        coefficients=SEGMENT_COEFFICIENTS,
-    )
-    kernel = TTMinusTDBKernel(segment)
-    scale = -0.5
-    expected_offset = 10.0 + 2.0 * scale + 3.0 * (2.0 * scale ** 2 - 1.0)
-    expected_rate = ((2.0 + 4.0 * 3.0 * scale) * 2.0) / DAY_SECONDS
-
-    actual_offset = kernel.tt_minus_tdb(J2000_JD, 0.25)
-    actual_rate = kernel.dtt_minus_tdb_dtdb(J2000_JD, 0.25)
-
-    print(
-        "[spk.tt_minus_tdb_kernel] "
-        f"offset_diff={float(actual_offset - expected_offset):+.12e} s "
-        f"rate_diff={float(actual_rate - expected_rate):+.12e}"
-    )
-
-    assert_allclose(actual_offset, expected_offset, atol=0.0, rtol=0.0)
-    assert_allclose(actual_rate, expected_rate, atol=1.0e-18, rtol=0.0)
 
 
 def test_ephemeris_load_body_path_signs(monkeypatch):
